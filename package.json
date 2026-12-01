@@ -1,0 +1,13 @@
+{
+  "name": "yixinarbitrage",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "npm --prefix apps/arbitrage run dev",
+    "build": "npm --prefix apps/arbitrage run build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
