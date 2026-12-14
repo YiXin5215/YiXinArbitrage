@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorText, num } from "../../format";
+import { useInstrumentNames } from "../../instrumentNames";
 import type { PairExecState } from "../../pairExecutor";
 import { depthFill, tradabilityOf } from "../../spreadRisk";
 import { Field } from "../../ui";
@@ -85,6 +86,7 @@ export function PairOrderPanel({
   const [lots, setLots] = useState(defaultLots);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const { labelOf } = useInstrumentNames();
 
   // 组合参数里修改手数时同步到下单面板。
   useEffect(() => setLots(defaultLots), [defaultLots]);
@@ -100,6 +102,18 @@ export function PairOrderPanel({
   const checkA = tradabilityOf(quoteA, aDir, false);
   const checkB = tradabilityOf(quoteB, bDir, true);
   const disabled = !canTrade || missing || lots <= 0 || busy || marginShort || !checkA.ok;
+
+  // 拦截原因分级：error 会禁用下单，info 只是说明，避免六条同级灰字堆成文字墙。
+  const notices = [
+    error ? { tone: "error", text: error } : null,
+    !checkA.ok ? { tone: "error", text: `A 腿${checkA.reason}` } : null,
+    marginShort
+      ? { tone: "error", text: "预计保证金超过账户可用资金，已禁止下单——请减少手数或补足资金。" }
+      : null,
+    checkA.ok && checkB.reason ? { tone: "warn", text: `B 腿${checkB.reason}。` } : null,
+    !running ? { tone: "info", text: "当前没有运行中的交易会话，请先在交易台启动。" } : null,
+    missing && running ? { tone: "info", text: "等待两腿最新价…" } : null,
+  ].filter((n): n is { tone: string; text: string } => n !== null);
 
   // 主动腿按五档吃单的 VWAP 冲击预估：买方向吃卖盘、卖方向吃买盘。
   const impactLevels = side === "long" ? bookA.asks : bookA.bids;
@@ -138,7 +152,7 @@ export function PairOrderPanel({
             <option value="short">卖价差（卖 A / 买 B）</option>
           </select>
         </Field>
-        <Field label="B 腿手数" hint={`${legB} · 被动腿`}>
+        <Field label="B 腿手数" hint={`${labelOf(legB)} · 被动腿`}>
           <input
             type="number"
             min={1}
@@ -150,14 +164,14 @@ export function PairOrderPanel({
 
       <div className="grid cols-2">
         <div>
-          <span className="muted small">A 腿 {legA} · 主动腿</span>
+          <span className="mini-label">A 腿 {labelOf(legA)} · 主动腿</span>
           <div className="mono">
             {active} {lotsA} 手 · 对手价{" "}
             {num(side === "long" ? quoteA.ask ?? quoteA.last : quoteA.bid ?? quoteA.last, 2)}
           </div>
         </div>
         <div>
-          <span className="muted small">B 腿 {legB} · 被动腿</span>
+          <span className="mini-label">B 腿 {labelOf(legB)} · 被动腿</span>
           <div className="mono">
             {passive} {lots} 手 · 挂 {num(passivePrice, 2)}（10s 超时撤单）
             {passiveQueue !== null && (
@@ -169,7 +183,7 @@ export function PairOrderPanel({
 
       <div className="grid cols-2">
         <div>
-          <span className="muted small">预计保证金（双边足额）</span>
+          <span className="mini-label">预计保证金（双边足额）</span>
           <div className="mono">
             {estimatedMargin === null ? "规格/行情不足" : `${num(estimatedMargin, 0)} 元`}
             {availableBalance !== null && (
@@ -178,7 +192,7 @@ export function PairOrderPanel({
           </div>
         </div>
         <div>
-          <span className="muted small">A 腿吃单预估（五档 VWAP）</span>
+          <span className="mini-label">A 腿吃单预估（五档 VWAP）</span>
           <div className="mono">
             {impact === null
               ? "-"
@@ -187,24 +201,30 @@ export function PairOrderPanel({
         </div>
       </div>
 
-      {error && <span className="down small">{error}</span>}
-      {!checkA.ok && <span className="down small">A 腿{checkA.reason}</span>}
-      {checkA.ok && checkB.reason && <span className="muted small">B 腿{checkB.reason}。</span>}
-      {marginShort && (
-        <span className="down small">
-          预计保证金超过账户可用资金，已禁止下单——请减少手数或补足资金。
-        </span>
+      {notices.length > 0 && (
+        <ul className="notice-list" role="status" aria-live="polite">
+          {notices.map((n) => (
+            <li key={n.text} className={`notice ${n.tone}`}>
+              {n.text}
+            </li>
+          ))}
+        </ul>
       )}
-      {!running && <span className="muted small">当前没有运行中的交易会话，请先在交易台启动。</span>}
-      {missing && running && <span className="muted small">等待两腿最新价…</span>}
 
-      <button className="primary" onClick={() => void submit()} disabled={disabled}>
+      <button
+        className="primary"
+        onClick={() => void submit()}
+        disabled={disabled}
+        aria-busy={busy}
+        title={disabled ? notices.find((n) => n.tone === "error")?.text ?? "当前不可下单" : undefined}
+      >
+        {busy && <span className="btn-spinner" aria-hidden="true" />}
         {busy ? "执行中…" : side === "long" ? "买入价差（被动 B + 追价 A）" : "卖出价差（被动 B + 追价 A）"}
       </button>
 
       {execState && (
         <div className="pair-exec-receipt grid">
-          <div className="row" style={{ justifyContent: "space-between" }}>
+          <div className="row between">
             <strong className="small">{PHASE_LABEL[execState.phase] ?? execState.phase}</strong>
             <span className="muted small">{execState.note}</span>
           </div>

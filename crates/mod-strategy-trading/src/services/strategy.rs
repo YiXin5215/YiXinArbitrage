@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
+use yixin_core::ParamValue;
 use yixin_strategy::ScriptStrategy;
 
 use yixin_app::dto::{StrategyInfo, StrategyVersion};
@@ -62,7 +63,11 @@ impl StrategyService {
         self.snapshot(name, source)
     }
 
-    pub fn load(&self, name: &str, params: HashMap<String, f64>) -> AppResult<ScriptStrategy> {
+    pub fn load(
+        &self,
+        name: &str,
+        params: HashMap<String, ParamValue>,
+    ) -> AppResult<ScriptStrategy> {
         let source = self.source(name)?;
         Ok(ScriptStrategy::new(name, source, params)?)
     }

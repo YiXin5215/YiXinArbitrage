@@ -34,6 +34,10 @@ use crate::error::{DataError, Result};
 /// part 文件数量达到该阈值时自动 compaction，控制合并读的文件数上界。
 const COMPACT_THRESHOLD: usize = 8;
 
+/// 每个 Parquet row-group 的目标行数。写入时按此分块，读取时可只加载命中的
+/// row-group（尾段读取 / 时间范围过滤），避免把整年历史一次性解码进内存。
+const ROW_GROUP_ROWS: usize = 8192;
+
 /// 跨进程写互斥：`append`/`compact`/`delete_*` 都是「读-合并-重写」，
 /// 并发写同一批文件会互相覆盖（丢 K 线）。锁放在数据层，GUI/CLI 共用；
 /// 同机多个进程（桌面端与 CLI/脚本同时写同一数据集）也必须互斥，
@@ -237,8 +241,21 @@ impl BarStore {
         }
         let mut merged: BTreeMap<NaiveDateTime, Bar> = BTreeMap::new();
         for y in year_files(&dir)? {
-            for b in read_bars(&self.path_for(instrument, period, y), instrument)? {
-                merged.insert(b.dt, b);
+            let path = self.path_for(instrument, period, y);
+            // 指定了时间范围时，先按 row-group 统计裁剪，只解码有交集的分组。
+            if from.is_some() || to.is_some() {
+                let groups = groups_in_range(&path, from, to)?;
+                // 分组统计全部不命中 ⇒ 该文件没有目标时间段的 K 线，直接跳过。
+                if groups.is_empty() {
+                    continue;
+                }
+                for b in read_bars_rows(&path, instrument, Some(&groups))? {
+                    merged.insert(b.dt, b);
+                }
+            } else {
+                for b in read_bars(&path, instrument)? {
+                    merged.insert(b.dt, b);
+                }
             }
         }
         for (_, path) in part_files(&dir)? {
@@ -278,8 +295,15 @@ impl BarStore {
 
         let mut out: BTreeMap<NaiveDateTime, Bar> = BTreeMap::new();
         for path in files.iter().rev() {
-            for b in read_bars(path, instrument)? {
-                out.entry(b.dt).or_insert(b);
+            // 从文件末尾的 row-group 往前读：只要凑够 max_bars 就不再解码更早的历史。
+            let total = row_group_count(path)?;
+            for g in (0..total).rev() {
+                for b in read_bars_rows(path, instrument, Some(&[g]))? {
+                    out.entry(b.dt).or_insert(b);
+                }
+                if out.len() >= max_bars {
+                    break;
+                }
             }
             if out.len() >= max_bars {
                 break;
@@ -788,13 +812,20 @@ pub(crate) fn write_bars(path: &Path, bars: &[Bar]) -> Result<()> {
 
     let props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
+        .set_max_row_group_row_count(Some(ROW_GROUP_ROWS))
         .build();
     // 先写临时文件再原子替换：读取方（行情页/回测）不会读到写了一半的 Parquet。
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     let written = (|| -> Result<()> {
         let file = File::create(&tmp)?;
         let mut writer = ArrowWriter::try_new(file, schema, Some(props))?;
-        writer.write(&batch)?;
+        // 按固定行数切块写入，确保文件产生多个 row-group，便于按时间范围裁剪读取。
+        let mut offset = 0;
+        while offset < batch.num_rows() {
+            let len = (batch.num_rows() - offset).min(ROW_GROUP_ROWS);
+            writer.write(&batch.slice(offset, len))?;
+            offset += len;
+        }
         writer.close()?;
         Ok(())
     })();
@@ -811,8 +842,23 @@ pub(crate) fn write_bars(path: &Path, bars: &[Bar]) -> Result<()> {
 }
 
 pub(crate) fn read_bars(path: &Path, instrument: &InstrumentId) -> Result<Vec<Bar>> {
+    read_bars_rows(path, instrument, None)
+}
+
+/// 读取指定 row-group（`None` 表示全部）。按时间范围或尾段裁剪时只解码命中分组。
+fn read_bars_rows(
+    path: &Path,
+    instrument: &InstrumentId,
+    groups: Option<&[usize]>,
+) -> Result<Vec<Bar>> {
     let file = File::open(path)?;
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let mut builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    if let Some(groups) = groups {
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        builder = builder.with_row_groups(groups.to_vec());
+    }
     let reader = builder.build()?;
     let mut out = Vec::new();
     for batch in reader {
@@ -849,6 +895,56 @@ pub(crate) fn read_bars(path: &Path, instrument: &InstrumentId) -> Result<Vec<Ba
         }
     }
     Ok(out)
+}
+
+/// 文件内的 row-group 数量。
+fn row_group_count(path: &Path) -> Result<usize> {
+    let file = File::open(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    Ok(builder.metadata().num_row_groups())
+}
+
+/// 依据 `trading_day` 列的 row-group 统计信息，挑选与 `[from, to]` 有交集的分组。
+///
+/// 统计缺失（旧文件或未开启统计）时保守保留该分组，保证不漏数据。
+fn groups_in_range(
+    path: &Path,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+) -> Result<Vec<usize>> {
+    let lo = from.map(ymd_i32);
+    let hi = to.map(ymd_i32);
+    let file = File::open(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let meta = builder.metadata();
+    let col = meta
+        .file_metadata()
+        .schema_descr()
+        .columns()
+        .iter()
+        .position(|c| c.name() == "trading_day");
+    let Some(idx) = col else {
+        // 没有 trading_day 列时保守地读全部分组。
+        return Ok((0..meta.num_row_groups()).collect());
+    };
+    let mut groups = Vec::new();
+    for (i, rg) in meta.row_groups().iter().enumerate() {
+        let keep = match rg.column(idx).statistics() {
+            Some(parquet::file::statistics::Statistics::Int32(s)) => {
+                // 分组最大值 >= from ⇒ 不早于下界；分组最小值 <= to ⇒ 不晚于上界。
+                let not_before =
+                    lo.is_none_or(|lo| s.max_opt().copied().is_none_or(|max| max >= lo));
+                let not_after =
+                    hi.is_none_or(|hi| s.min_opt().copied().is_none_or(|min| min <= hi));
+                not_before && not_after
+            }
+            _ => true,
+        };
+        if keep {
+            groups.push(i);
+        }
+    }
+    Ok(groups)
 }
 
 fn col_i64<'a>(batch: &'a RecordBatch, name: &str) -> Result<&'a Int64Array> {

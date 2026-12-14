@@ -1,19 +1,29 @@
 [package]
-name = "yixintrader"
+name = "YiXinArbitrage"
 version = "0.1.0"
-description = "YiXinTrader 共享桌面壳（策略交易 / 套利交易共用）"
+description = "YiXinArbitrage 套利交易桌面壳"
 edition = "2021"
 rust-version = "1.85"
 license = "AGPL-3.0-or-later"
 
 [lib]
-name = "yixintrader"
+name = "yixinarbitrage"
 path = "src/lib.rs"
+
+[[bin]]
+name = "YiXinArbitrage"
+path = "src/main.rs"
+
+# 独立工作区：本应用壳位于仓库根，不加入根 workspace（根 workspace 只含 crates/*），
+# 单独解析依赖与 target 目录。
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 ts-rs = { version = "12", default-features = false, features = ["serde-compat", "chrono-impl"] }
 chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
@@ -25,8 +35,7 @@ yixin-data = { path = "../crates/data" }
 yixin-engine = { path = "../crates/engine" }
 yixin-app = { path = "../crates/app" }
 yixin-mod-strategy-trading = { path = "../crates/mod-strategy-trading" }
-# 仅套利端链接：策略端启用 `strategy` 特性时不编译价差模块。
-yixin-mod-arbitrage = { path = "../crates/mod-arbitrage", optional = true }
+yixin-mod-arbitrage = { path = "../crates/mod-arbitrage" }
 yixin-risk = { path = "../crates/risk" }
 yixin-gateway-ctp = { path = "../crates/gateway-ctp" }
 
@@ -36,7 +45,11 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 # 启用 CTP：`cargo build --features ctp`（需要 MSVC/C++ 工具链与 CTP 库）
 ctp = ["yixin-gateway-ctp/ctp"]
-# 策略端（YiXinTrader）：策略源码、参数优化与策略实例管理
-strategy = []
-# 套利端（YiXinArbitrage）：价差预览
-arbitrage = ["dep:yixin-mod-arbitrage"]
+
+# 独立 release 优化：本应用壳是独立工作区，不继承仓库根配置。
+# 不开 `panic = "abort"`：交易服务用 `catch_unwind` 隔离策略 panic。
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

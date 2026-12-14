@@ -3,7 +3,7 @@ import { api } from "../api";
 import { errorText } from "../format";
 import { Icon } from "../icons";
 import type { AccountConfig, AppConfig } from "../types";
-import { ErrorBanner, Field } from "../ui";
+import { ConfirmDialog, ErrorBanner, Field, toast } from "../ui";
 
 const LOCAL = "__local__";
 
@@ -40,7 +40,8 @@ export function AccountManager({
   const [expanded, setExpanded] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  /** 待删除账户下标：删除前必须二次确认。 */
+  const [pendingDelete, setPendingDelete] = useState<number | null>(null);
 
   useEffect(() => {
     void api
@@ -84,10 +85,9 @@ export function AccountManager({
     if (!config) return;
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       await api.saveConfig(config);
-      setMessage("账户已保存到 config/app.toml");
+      toast("账户已保存到 config/app.toml", "success");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -125,14 +125,6 @@ export function AccountManager({
         </div>
 
         {error && <ErrorBanner message={error} onClose={() => setError("")} />}
-        {message && (
-          <div className="banner ok">
-            <span>{message}</span>
-            <button className="link" onClick={() => setMessage("")}>
-              关闭
-            </button>
-          </div>
-        )}
 
         {!ready ? (
           <p className="muted small">读取账户中…</p>
@@ -141,13 +133,13 @@ export function AccountManager({
             <div className="source-list account-list">
               {(config?.accounts ?? []).map((a, i) => (
                 <div className="account-item" key={i}>
-                  <div
-                    className={`source-item ${sel === a.name ? "active" : ""}`}
-                    onClick={() => setSel(a.name)}
-                    role="button"
-                    tabIndex={0}
-                  >
-                    <span className="account-left">
+                  <div className={`source-item ${sel === a.name ? "active" : ""}`}>
+                    <button
+                      type="button"
+                      className="account-left account-pick"
+                      aria-pressed={sel === a.name}
+                      onClick={() => setSel(a.name)}
+                    >
                       <span className="account-radio">
                         {sel === a.name ? <Icon name="check" size={14} /> : null}
                       </span>
@@ -159,13 +151,10 @@ export function AccountManager({
                           {a.record_market_data ? "" : " · 不落盘"}
                         </span>
                       </span>
-                    </span>
+                    </button>
                     <button
                       className="ghost"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setExpanded(expanded === i ? null : i);
-                      }}
+                      onClick={() => setExpanded(expanded === i ? null : i)}
                     >
                       {expanded === i ? "收起" : "编辑"}
                     </button>
@@ -268,7 +257,7 @@ export function AccountManager({
                         </Field>
                       </div>
                       <div className="hr" />
-                      <button className="danger" onClick={() => removeAccount(i)}>
+                      <button className="danger" onClick={() => setPendingDelete(i)}>
                         删除账户
                       </button>
                     </div>
@@ -280,11 +269,11 @@ export function AccountManager({
                 <Icon name="plus" size={15} /> 新增账户
               </button>
 
-              <div
+              <button
+                type="button"
                 className={`source-item ${sel === LOCAL ? "active" : ""}`}
+                aria-pressed={sel === LOCAL}
                 onClick={() => setSel(LOCAL)}
-                role="button"
-                tabIndex={0}
               >
                 <span className="account-left">
                   <span className="account-radio">{sel === LOCAL ? <Icon name="check" size={14} /> : null}</span>
@@ -293,7 +282,7 @@ export function AccountManager({
                     <span className="muted small source-hint">不连接 CTP，只浏览已落库行情</span>
                   </span>
                 </span>
-              </div>
+              </button>
             </div>
 
             <div className="modal-foot">
@@ -307,6 +296,29 @@ export function AccountManager({
           </>
         )}
       </div>
+
+      {pendingDelete !== null && (
+        <ConfirmDialog
+          title="删除账户"
+          danger
+          confirmText="删除"
+          message={
+            <>
+              <div>
+                确定删除账户 <b>{config?.accounts[pendingDelete]?.name || "未命名账户"}</b>？
+              </div>
+              <div className="muted">
+                删除仅修改当前编辑内容，点击「保存账户」或「应用行情源」后才会写入配置。
+              </div>
+            </>
+          }
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            removeAccount(pendingDelete);
+            setPendingDelete(null);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -4,12 +4,14 @@ import {
   BacktestForm,
   defaultForm,
   toRequest,
+  validateForm,
   type BacktestFormState,
 } from "../BacktestForm";
 import { BacktestResultView } from "../components/BacktestResultView";
 import { errorText } from "../format";
+import { usePersistedState } from "../hooks/usePersistedState";
 import type { BacktestResult, InstrumentSpec, StrategyInfo } from "../types";
-import { Card, Empty, ErrorBanner } from "../ui";
+import { Card, Empty, ErrorBanner, toast } from "../ui";
 
 export default function BacktestPage({
   instruments,
@@ -18,7 +20,8 @@ export default function BacktestPage({
   instruments: InstrumentSpec[];
   strategies: StrategyInfo[];
 }) {
-  const [form, setForm] = useState<BacktestFormState>(() =>
+  // 表单参数记忆：重开应用仍保留上次的合约/周期/资金设置。
+  const [form, setForm] = usePersistedState<BacktestFormState>("rt.bt.form", () =>
     defaultForm("rb", "1d", strategies),
   );
   const [result, setResult] = useState<BacktestResult | null>(null);
@@ -28,10 +31,16 @@ export default function BacktestPage({
   const [error, setError] = useState("");
 
   const run = async () => {
+    const reason = validateForm(form);
+    if (reason) {
+      setError(reason);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       setResult(await api.runBacktest(toRequest(form)));
+      toast("回测完成", "success");
     } catch (e) {
       setError(errorText(e));
       setResult(null);
@@ -41,15 +50,27 @@ export default function BacktestPage({
   };
 
   const exportReport = async () => {
+    const reason = validateForm(form);
+    if (reason) {
+      setError(reason);
+      return;
+    }
     setExporting(true);
     setError("");
     try {
       setReportPath(await api.exportReport(toRequest(form)));
+      toast("HTML 报告已生成", "success");
     } catch (e) {
       setError(errorText(e));
     } finally {
       setExporting(false);
     }
+  };
+
+  const reset = () => {
+    setForm(defaultForm("rb", "1d", strategies));
+    setError("");
+    toast("已恢复默认参数");
   };
 
   return (
@@ -82,7 +103,14 @@ export default function BacktestPage({
       )}
 
       <div className="split">
-        <Card title="参数">
+        <Card
+          title="参数"
+          actions={
+            <button className="ghost small-btn" onClick={reset} disabled={busy}>
+              恢复默认
+            </button>
+          }
+        >
           <BacktestForm
             value={form}
             onChange={setForm}
@@ -95,7 +123,14 @@ export default function BacktestPage({
         <div>
           {!result ? (
             <Card title="结果">
-              <Empty text="设置参数后点击「开始回测」" />
+              <Empty
+                text="设置参数后开始回测"
+                action={
+                  <button className="primary small-btn" onClick={() => void run()} disabled={busy}>
+                    {busy ? "运行中…" : "开始回测"}
+                  </button>
+                }
+              />
             </Card>
           ) : (
             <BacktestResultView result={result} />

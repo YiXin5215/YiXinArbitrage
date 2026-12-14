@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, onTradingError, onTradingSnapshot, onTradingStopped } from "../api";
-import { BacktestForm, defaultForm, toSessionRequest, type BacktestFormState } from "../BacktestForm";
+import {
+  BacktestForm,
+  defaultForm,
+  toSessionRequest,
+  validateForm,
+  type BacktestFormState,
+} from "../BacktestForm";
 import {
   AccountStrip,
   DepthPanel,
@@ -18,6 +24,7 @@ import { InstancesPanel } from "../components/InstancesPanel";
 import { WatchTable } from "../components/Watchlist";
 import { errorText } from "../format";
 import { Icon } from "../icons";
+import { useInstrumentNames } from "../instrumentNames";
 import type { MarketFeed } from "../hooks/useMarketFeed";
 import type {
   CancelScope,
@@ -32,7 +39,7 @@ import type {
   SystemHealth,
   TradingSnapshot,
 } from "../types";
-import { Card, Empty, Field, Tabs } from "../ui";
+import { Card, ConfirmDialog, Empty, Field, Tabs, confirmAction } from "../ui";
 import { periodLabel } from "../watchlist";
 
 type Mode = "paper" | "ctp";
@@ -67,6 +74,7 @@ export default function DeskPage({
   strategies: StrategyInfo[];
 }) {
   const { selected, view, depth } = feed;
+  const { labelOf } = useInstrumentNames();
 
   const [snap, setSnap] = useState<LiveSnapshot | null>(null);
   const [running, setRunning] = useState(false);
@@ -84,6 +92,8 @@ export default function DeskPage({
     defaultForm("rb2601", "1d", strategies),
   );
   const [sessionOpen, setSessionOpen] = useState(false);
+  /** 实盘启动确认：CTP 会直接向真实柜台报单，必须二次确认。 */
+  const [confirmStart, setConfirmStart] = useState(false);
   /** 已保存实例的合约：「通道与订阅」弹窗里展示自动订阅清单。 */
   const [savedSpecs, setSavedSpecs] = useState<StrategyInstanceSpec[]>([]);
   /** 已发出停止指令、会话仍在收尾：期间禁止再次启动，避免撞上「已有会话」拒绝。 */
@@ -241,8 +251,22 @@ export default function DeskPage({
   useEffect(() => {
     let alive = true;
     let offs: (() => void)[] = [];
+    // 会话快照推送频率高（每笔成交/委托都会触发），150ms 合并一次最新快照，
+    // 避免整张交易页在密集行情下被反复重渲染。
+    let timer: number | null = null;
+    let pendingSnap: LiveSnapshot | null = null;
+    const applySnap = (s: LiveSnapshot) => {
+      pendingSnap = s;
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        const next = pendingSnap;
+        pendingSnap = null;
+        if (next) setSnap(next);
+      }, 150);
+    };
     void Promise.all([
-      onTradingSnapshot((s) => setSnap(s)),
+      onTradingSnapshot(applySnap),
       onTradingStopped(() => {
         setRunning(false);
         setNote("交易会话已结束");
@@ -255,6 +279,7 @@ export default function DeskPage({
     void refresh().catch(() => undefined);
     return () => {
       alive = false;
+      if (timer !== null) window.clearTimeout(timer);
       offs.forEach((f) => f());
     };
   }, [refresh]);
@@ -314,6 +339,13 @@ export default function DeskPage({
   const change = view?.change ?? depth?.change ?? null;
 
   const start = async () => {
+    const reason = validateForm(form);
+    if (reason) {
+      setConfirmStart(false);
+      setSessionOpen(false);
+      setError(reason);
+      return;
+    }
     setBusy(true);
     setSessionOpen(false);
     setError("");
@@ -365,7 +397,13 @@ export default function DeskPage({
 
   /** 急停：撤掉全部活动委托并停止开仓，会话继续运行（便于继续盯盘）。 */
   const emergencyStop = async () => {
-    if (!window.confirm("立即撤销全部活动委托并停止开仓？\n持仓不会被平掉，需要时请另行平仓。")) return;
+    const ok = await confirmAction({
+      title: "紧急撤单",
+      message: "立即撤销全部活动委托并停止开仓？\n持仓不会被平掉，需要时请另行平仓。",
+      confirmText: "立即撤单",
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError("");
     try {
@@ -546,7 +584,13 @@ export default function DeskPage({
   };
 
   const closeSide = async (side: "long" | "short") => {
-    if (!window.confirm(`确认平掉全部${side === "long" ? "多" : "空"}头持仓？`)) return;
+    const ok = await confirmAction({
+      title: "平仓确认",
+      message: `确认平掉全部${side === "long" ? "多" : "空"}头持仓？将按市价提交平仓委托。`,
+      confirmText: "平仓",
+      danger: true,
+    });
+    if (!ok) return;
     setError("");
     try {
       const report = await api.closePosition(null, side);
@@ -583,7 +627,13 @@ export default function DeskPage({
   };
 
   const flattenAll = async () => {
-    if (!window.confirm("确认平掉全部持仓？将按市价逐合约提交。")) return;
+    const ok = await confirmAction({
+      title: "全部平仓",
+      message: "确认平掉全部持仓？将按市价逐合约提交。",
+      confirmText: "全部平仓",
+      danger: true,
+    });
+    if (!ok) return;
     setError("");
     try {
       const report = await api.closePosition(null, null);
@@ -644,7 +694,7 @@ export default function DeskPage({
             title={health.checks.map((c) => `${c.name}：${c.detail}`).join("\n")}
           >
             <span
-              className={`tag ${health.overall === "error" ? "down" : health.overall === "warn" ? "" : "up"}`}
+              className={`tag ${health.overall === "error" ? "bad" : health.overall === "warn" ? "warn" : "ok"}`}
             >
               自检 {health.overall === "ok" ? "正常" : health.overall === "warn" ? "警告" : "错误"}
             </span>
@@ -652,7 +702,7 @@ export default function DeskPage({
         )}
         {isCtp && <GatewayStatus health={gateway?.health} />}
         <span className="session-meta">
-          标的 <b className="mono">{form.instrument || "-"}</b>
+          标的 <b className="mono">{form.instrument ? labelOf(form.instrument) : "-"}</b>
         </span>
         <span className="session-meta">
           周期 <b>{periodLabel(form.period)}</b>
@@ -697,14 +747,19 @@ export default function DeskPage({
         )}
         <button
           className="primary small-btn"
-          onClick={() => void start()}
+          onClick={() => {
+            if (mode === "ctp") setConfirmStart(true);
+            else void start();
+          }}
           disabled={busy || stopping || running}
           title={
             running
               ? "已有一个交易会话在运行，请先停止"
               : stopping
                 ? "会话正在停止，请稍候"
-                : "启动交易会话"
+                : mode === "ctp"
+                  ? "启动前需确认实盘账户"
+                  : "启动交易会话"
           }
         >
           启动会话
@@ -983,7 +1038,7 @@ export default function DeskPage({
       >
         <div className="row gap" style={{ alignItems: "flex-end", flexWrap: "wrap" }}>
           <Field label="合约">
-            <span className="mono">{selected?.instrument ?? "-"}</span>
+            <span className="mono">{selected ? labelOf(selected.instrument) : "-"}</span>
           </Field>
           <Field label="方向">
             <select value={algoSide} onChange={(e) => setAlgoSide(e.target.value as "long" | "short")}>
@@ -1055,7 +1110,7 @@ export default function DeskPage({
         {(snap?.algos ?? []).length === 0 ? (
           <p className="muted small">当前没有算法单。</p>
         ) : (
-          <div className="scroll" style={{ maxHeight: "25.6rem" }}>
+          <div className="scroll">
             <table>
               <thead>
                 <tr>
@@ -1085,7 +1140,7 @@ export default function DeskPage({
                   return (
                     <tr key={a.id}>
                       <td className="mono">#{a.id}</td>
-                      <td className="mono">{a.instrument}</td>
+                      <td className="mono">{labelOf(a.instrument)}</td>
                       <td>{kindText}</td>
                       <td>
                         {a.side === "long" ? "买" : "卖"} / {a.offset === "open" ? "开" : "平"}
@@ -1191,7 +1246,14 @@ export default function DeskPage({
             <div className="row gap">
               <button
                 className="primary"
-                onClick={() => void start()}
+                onClick={() => {
+                  if (mode === "ctp") {
+                    setSessionOpen(false);
+                    setConfirmStart(true);
+                  } else {
+                    void start();
+                  }
+                }}
                 disabled={busy || stopping || running}
               >
                 启动会话
@@ -1200,6 +1262,31 @@ export default function DeskPage({
             </div>
           </div>
         </div>
+      )}
+
+      {confirmStart && (
+        <ConfirmDialog
+          title="启动 CTP 实盘会话"
+          danger
+          confirmText="启动实盘"
+          message={
+            <>
+              <div>
+                账户 <b>{source ?? "-"}</b> · 标的{" "}
+                <b className="mono">{form.instrument ? labelOf(form.instrument) : "-"}</b> · 周期{" "}
+                <b>{periodLabel(form.period)}</b>
+              </div>
+              <div className="muted">
+                启动后策略将向真实柜台报单。请确认账户、订阅清单与策略实例均已检查完毕。
+              </div>
+            </>
+          }
+          onCancel={() => setConfirmStart(false)}
+          onConfirm={() => {
+            setConfirmStart(false);
+            void start();
+          }}
+        />
       )}
     </div>
   );

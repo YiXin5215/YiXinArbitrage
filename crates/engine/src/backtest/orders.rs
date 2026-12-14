@@ -13,6 +13,7 @@ impl BacktestEngine {
                 instrument: p.request.instrument.clone(),
                 direction: p.request.direction,
                 offset: p.request.offset,
+                price: p.request.price,
                 qty: p.request.qty,
                 filled_qty: self.orders.get(&p.id).map(|o| o.filled_qty).unwrap_or(0),
                 status: OrderStatus::Accepted,
@@ -84,8 +85,46 @@ impl BacktestEngine {
         }
     }
 
-    /// 校验并挂单：本地资金/持仓校验 + 事前风控。
-    pub(super) fn enqueue(&mut self, req: OrderRequest, ts: NaiveDateTime, day: NaiveDate) {
+    /// 一批订单同时入队，并按「双腿时序偏差」给后一腿加延迟。
+    ///
+    /// 套利策略一次回调里先发 A 腿再发 B 腿，引擎侧只能靠「合约不同」识别后腿：
+    /// 批次内第一个合约视为先腿（立即参与撮合），其余合约的订单按
+    /// `leg_delay_bars` 推迟、按 `leg_delay_slip_ticks` 加滑点。延迟为 0 时
+    /// 所有订单都按原时序入队，不影响单腿策略。
+    pub(super) fn enqueue_batch(
+        &mut self,
+        reqs: Vec<OrderRequest>,
+        ts: NaiveDateTime,
+        day: NaiveDate,
+    ) {
+        let delay = self.config.leg_delay_bars;
+        let slip = self.config.leg_delay_slip_ticks.max(0);
+        let mut first: Option<InstrumentId> = None;
+        for req in reqs {
+            let later_leg = match &first {
+                None => {
+                    first = Some(req.instrument.clone());
+                    false
+                }
+                Some(f) => *f != req.instrument,
+            };
+            if later_leg && delay > 0 {
+                self.enqueue_leg(req, ts, day, delay, slip);
+            } else {
+                self.enqueue_leg(req, ts, day, 0, 0);
+            }
+        }
+    }
+
+    /// 入队一笔订单，可指定「还要跳过几次撮合」与「额外滑点」。
+    pub(super) fn enqueue_leg(
+        &mut self,
+        req: OrderRequest,
+        ts: NaiveDateTime,
+        day: NaiveDate,
+        skip_bars: u32,
+        extra_slip_ticks: i64,
+    ) {
         let Some(spec) = self.specs.spec(&req.instrument) else {
             self.log("ERROR", ts, format!("缺少合约规格 {}", req.instrument));
             return;
@@ -189,6 +228,8 @@ impl BacktestEngine {
             created_at: ts,
             created_trading_day: day,
             trail_extreme: None,
+            skip_bars,
+            extra_slip_ticks,
         });
     }
 }

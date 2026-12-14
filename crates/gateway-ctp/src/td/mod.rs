@@ -141,9 +141,8 @@ impl TdSnapshot {
 /// `ReqQryInstrument` 返回的一条合约信息。
 #[derive(Debug, Clone, Serialize)]
 pub struct TdInstrument {
-    /// 规范化后的合约代码（如 `rb2601`、`MA605`、`rb2612C2750`）。
+    /// 合约标识（`交易所.合约`，如 `SHFE.rb2601`、`CZCE.MA605`、`SHFE.rb2612C2750`）。
     pub instrument: InstrumentId,
-    pub exchange: String,
     pub tick_size: f64,
     pub multiplier: i64,
     /// 期权属性；期货为 `None`。
@@ -691,8 +690,8 @@ struct TdState {
     /// `OrderRef` → 本地订单号。
     routes: std::collections::HashMap<String, OrderId>,
     next_id: OrderId,
-    /// 合约乘数缓存（来自 `ReqQryInstrument`）。
-    multipliers: std::collections::HashMap<String, i64>,
+    /// 合约乘数缓存（来自 `ReqQryInstrument`），键为「交易所.合约」标识。
+    multipliers: std::collections::HashMap<InstrumentId, i64>,
     /// 合约表（来自 `ReqQryInstrument`）。
     instruments: Vec<TdInstrument>,
     /// 合约表是否已收齐（`is_last` 已到）。

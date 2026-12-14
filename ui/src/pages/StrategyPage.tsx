@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { errorText } from "../format";
 import type { StrategyInfo } from "../types";
-import { Card, Empty, ErrorBanner, Field } from "../ui";
+import { Card, Empty, ErrorBanner, Field, toast } from "../ui";
 
 const TEMPLATE = `// 新策略：params 可在回测/优化时被外部覆盖
 let params = #{ instrument: "rb", fast: 5, slow: 20, lots: 1 };
@@ -41,8 +41,8 @@ export default function StrategyPage() {
   const [list, setList] = useState<StrategyInfo[]>([]);
   const [name, setName] = useState("");
   const [source, setSource] = useState("");
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
@@ -55,6 +55,8 @@ export default function StrategyPage() {
       }
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setLoading(false);
     }
   }, [name]);
 
@@ -64,7 +66,6 @@ export default function StrategyPage() {
 
   const open = async (target: string) => {
     setError("");
-    setMessage("");
     try {
       setName(target);
       setSource(await api.readStrategy(target));
@@ -76,10 +77,9 @@ export default function StrategyPage() {
   const save = async () => {
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       await api.saveStrategy(name.trim(), source);
-      setMessage(`已保存 ${name.trim()}.rhai（编译通过）`);
+      toast(`已保存 ${name.trim()}.rhai（编译通过）`, "success");
       await refresh();
     } catch (e) {
       setError(errorText(e));
@@ -101,42 +101,44 @@ export default function StrategyPage() {
             onClick={() => {
               setName("");
               setSource(TEMPLATE);
-              setMessage("");
               setError("");
             }}
           >
             新建
           </button>
-          <button className="primary" onClick={() => void save()} disabled={busy || !name.trim()}>
+          <button
+            className="primary"
+            onClick={() => void save()}
+            disabled={busy || !name.trim()}
+            aria-busy={busy}
+          >
+            {busy && <span className="btn-spinner" aria-hidden="true" />}
             {busy ? "保存中…" : "保存"}
           </button>
         </div>
       </div>
 
       {error && <ErrorBanner message={error} onClose={() => setError("")} />}
-      {message && (
-        <div className="banner ok">
-          <span>{message}</span>
-          <button className="link" onClick={() => setMessage("")}>
-            关闭
-          </button>
-        </div>
-      )}
 
       <div className="split">
         <Card title="脚本列表">
-          {list.length === 0 ? (
+          {loading ? (
+            <p className="muted small" style={{ margin: 0 }}>
+              加载中…
+            </p>
+          ) : list.length === 0 ? (
             <Empty text="strategies/ 下还没有 .rhai 文件" />
           ) : (
-            <div className="nav">
+            <div className="list-nav">
               {list.map((s) => (
                 <button
                   key={s.name}
                   className={s.name === name ? "active" : ""}
+                  aria-current={s.name === name}
                   onClick={() => void open(s.name)}
                 >
-                  <span className="mono">{s.name}</span>
-                  <span className="muted small">{s.bytes} B</span>
+                  <span className="list-name">{s.name}</span>
+                  <span className="list-meta mono">{s.bytes} B</span>
                 </button>
               ))}
             </div>
@@ -151,7 +153,12 @@ export default function StrategyPage() {
             <Field label="文件名" hint="不带 .rhai">
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="my_strategy" />
             </Field>
-            <textarea value={source} onChange={(e) => setSource(e.target.value)} spellCheck={false} />
+            <textarea
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              spellCheck={false}
+              aria-label="策略源码"
+            />
           </div>
         </Card>
       </div>

@@ -151,7 +151,7 @@ export default function TradingPage({
           </p>
         </div>
         <div className="row gap">
-          <span className={`tag ${running ? "up" : ""}`}>
+          <span className={`tag ${running ? "ok" : ""}`}>
             {running ? `运行中·${sessionMode === "ctp" ? "CTP" : "模拟盘"}` : "未运行"}
           </span>
           <span className="tag" title="行情与交易统一使用右上角行情源">
@@ -297,7 +297,7 @@ export default function TradingPage({
               <p className="muted small">
                 覆盖 {varData.included} 个合约 · 跳过 {varData.skipped} 个 · {varData.days} 个共同交易日
                 {varData.coverage < 0.8 && (
-                  <strong className="down"> · 覆盖率 {Math.round(varData.coverage * 100)}%，低于 80%，结果仅供参考</strong>
+                  <strong className="status-warn"> · 覆盖率 {Math.round(varData.coverage * 100)}%，低于 80%，结果仅供参考</strong>
                 )}
               </p>
             </>
@@ -329,7 +329,7 @@ export default function TradingPage({
                       <td>{g.vega.toFixed(2)}</td>
                       <td>{g.theta.toFixed(2)}</td>
                       <td>{g.legs}</td>
-                      <td className={g.skipped > 0 ? "down" : ""}>
+                      <td className={g.skipped > 0 ? "status-warn" : ""}>
                         {g.skipped > 0 ? `${g.skipped} 腿缺价` : "0"}
                       </td>
                     </tr>

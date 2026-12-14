@@ -8,9 +8,10 @@ import type {
 import { useEffect, useId, useState } from "react";
 
 import { api } from "./api";
-import { errorText } from "./format";
+import { errorText, instrumentLabel } from "./format";
 import { Field } from "./ui";
 import { useDataRevision } from "./hooks/useDataRevision";
+import { useDatasets } from "./hooks/useDatasets";
 
 export interface BacktestFormState {
   instrument: string;
@@ -80,6 +81,8 @@ export function toRequest(form: BacktestFormState): BacktestRequest {
     initial_balance: form.initialBalance ? Number(form.initialBalance) : null,
     slippage_ticks: form.slippage ? Number(form.slippage) : null,
     max_fill_participation: null,
+    leg_delay_bars: null,
+    leg_delay_slip_ticks: null,
     margin_discount: null,
     params: parseParams(form.paramsText),
     // 回测默认附带蒙特卡洛鲁棒性检验：样本量远小于 1000 次重采样成本可忽略。
@@ -103,6 +106,41 @@ export function toSessionRequest(form: BacktestFormState, watchlist: string[] = 
   };
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 提交前校验：返回首个错误文案，null 表示通过。 */
+export function validateForm(form: BacktestFormState): string | null {
+  if (!form.instrument.trim()) return "请填写合约代码";
+  if (!form.period.trim()) return "请填写周期（如 1m、1d）";
+  if (form.kind === "sma") {
+    if (!Number.isInteger(form.fast) || form.fast < 1) return "快线周期须为不小于 1 的整数";
+    if (!Number.isInteger(form.slow) || form.slow < 1) return "慢线周期须为不小于 1 的整数";
+    if (form.fast >= form.slow) return "快线周期须小于慢线周期";
+  } else if (form.kind === "breakout") {
+    if (!Number.isInteger(form.entry) || form.entry < 1) return "入场通道须为不小于 1 的整数";
+    if (!Number.isInteger(form.exit) || form.exit < 1) return "离场通道须为不小于 1 的整数";
+  } else if (!form.script) {
+    return "请选择策略脚本";
+  }
+  if (!Number.isInteger(form.lots) || form.lots < 1) return "手数须为不小于 1 的整数";
+  if (form.initialBalance.trim() !== "") {
+    const balance = Number(form.initialBalance);
+    if (!Number.isFinite(balance) || balance <= 0) return "初始资金须为大于 0 的数字";
+  }
+  if (form.slippage.trim() !== "") {
+    const slippage = Number(form.slippage);
+    if (!Number.isFinite(slippage) || slippage < 0) return "滑点须为不小于 0 的数字";
+  }
+  for (const [label, text] of [
+    ["起始日期", form.from],
+    ["结束日期", form.to],
+  ] as const) {
+    if (text.trim() && !DATE_RE.test(text.trim())) return `${label}须为 YYYY-MM-DD 格式`;
+  }
+  if (form.from && form.to && form.from > form.to) return "起始日期不能晚于结束日期";
+  return null;
+}
+
 export function BacktestForm({
   value,
   onChange,
@@ -124,9 +162,51 @@ export function BacktestForm({
 }) {
   const set = <K extends keyof BacktestFormState>(key: K, v: BacktestFormState[K]) =>
     onChange({ ...value, [key]: v });
+  /** 数字输入统一入口：空串/NaN 不写入，取整且不小于 min，避免 Number("") → 0。 */
+  const setInt = (
+    key: "fast" | "slow" | "entry" | "exit" | "lots",
+    raw: string,
+    min = 1,
+  ) => {
+    const n = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(n)) return;
+    onChange({ ...value, [key]: Math.max(min, Math.trunc(n)) });
+  };
   const instrumentListId = useId();
   const session = mode === "session";
   const ctp = session && channel === "ctp";
+  // 历史数据入口只从行情数据模块的数据集里选：合约与周期由数据集决定。
+  const { datasets, error: datasetsErr } = useDatasets();
+  // 兼容旧持久化值：`rb2601` 与 `SHFE.rb2601` 视为同一合约。
+  const bareCode = (id: string) => id.trim().split(".").pop() ?? "";
+  const current =
+    datasets.find(
+      (d) =>
+        d.period === value.period.trim() &&
+        (d.instrument === value.instrument.trim() ||
+          bareCode(d.instrument) === bareCode(value.instrument)),
+    ) ?? null;
+  const datasetKey = current?.dataset ?? "";
+
+  // 当前合约/周期不在数据集内（首次默认值或数据集被删除）时落到第一个可用数据集。
+  useEffect(() => {
+    if (ctp || datasets.length === 0) return;
+    const period = value.period.trim();
+    const inst = value.instrument.trim();
+    const match = datasets.find(
+      (d) =>
+        d.period === period &&
+        (d.instrument === inst || bareCode(d.instrument) === bareCode(inst)),
+    );
+    if (match) {
+      if (match.instrument !== inst || match.period !== period) {
+        onChange({ ...value, instrument: match.instrument, period: match.period });
+      }
+      return;
+    }
+    const first = datasets[0];
+    onChange({ ...value, instrument: first.instrument, period: first.period });
+  }, [ctp, datasets, onChange, value]);
 
   // 数据就绪度预检：与回测/套利/模拟盘的后端门禁同一口径，提前暴露缺数据与未更新。
   const dataRevision = useDataRevision();
@@ -183,9 +263,9 @@ export function BacktestForm({
     dataRevision,
   ]);
 
-  // 合约输入：CTP 下是订阅与断流监测标的，模拟盘是回放标的。
+  // CTP 下是订阅与断流监测标的（实时订阅，不读历史数据），保留可输入下拉。
   const instrumentField = (
-    <Field label={ctp ? "主合约" : "合约"}>
+    <Field label="主合约">
       {/* 期权合约数量大且按需导入，这里用可输入的下拉建议而非定长列表。 */}
       <input
         list={instrumentListId}
@@ -203,18 +283,37 @@ export function BacktestForm({
     </Field>
   );
 
+  // 历史数据入口：只列行情数据模块里已有的数据集，合约/周期一起选定。
+  const datasetField = (
+    <Field
+      label="数据集"
+      hint={
+        datasetsErr ||
+        (datasets.length === 0
+          ? "行情数据集为空，请先到数据管理页导入"
+          : "仅可选择已导入的历史数据集")
+      }
+    >
+      <select
+        value={datasetKey}
+        onChange={(e) => {
+          const [instrument, period] = e.target.value.split("/");
+          if (instrument && period) onChange({ ...value, instrument, period });
+        }}
+      >
+        <option value="">请选择数据集</option>
+        {datasets.map((d) => (
+          <option key={d.dataset} value={d.dataset}>
+            {instrumentLabel(d.name, d.instrument)} · {d.period}（{d.bars} 根）
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+
   return (
-    <div className="grid">
-      {ctp ? (
-        instrumentField
-      ) : (
-        <div className={`grid ${compact ? "cols-3" : "cols-2"}`}>
-          {instrumentField}
-          <Field label="周期">
-            <input value={value.period} onChange={(e) => set("period", e.target.value)} />
-          </Field>
-        </div>
-      )}
+    <div className={compact ? "grid compact" : "grid"}>
+      {ctp ? instrumentField : datasetField}
 
       {!session && (
         <>
@@ -235,7 +334,7 @@ export function BacktestForm({
                   type="number"
                   min={1}
                   value={value.lots}
-                  onChange={(e) => set("lots", Number(e.target.value))}
+                  onChange={(e) => setInt("lots", e.target.value)}
                 />
               </Field>
             ) : (
@@ -258,7 +357,7 @@ export function BacktestForm({
                   type="number"
                   min={1}
                   value={value.fast}
-                  onChange={(e) => set("fast", Number(e.target.value))}
+                  onChange={(e) => setInt("fast", e.target.value)}
                 />
               </Field>
               <Field label="慢线">
@@ -266,7 +365,7 @@ export function BacktestForm({
                   type="number"
                   min={1}
                   value={value.slow}
-                  onChange={(e) => set("slow", Number(e.target.value))}
+                  onChange={(e) => setInt("slow", e.target.value)}
                 />
               </Field>
             </div>
@@ -277,7 +376,7 @@ export function BacktestForm({
                   type="number"
                   min={1}
                   value={value.entry}
-                  onChange={(e) => set("entry", Number(e.target.value))}
+                  onChange={(e) => setInt("entry", e.target.value)}
                 />
               </Field>
               <Field label="离场通道" hint="跌破 M 根低点">
@@ -285,7 +384,7 @@ export function BacktestForm({
                   type="number"
                   min={1}
                   value={value.exit}
-                  onChange={(e) => set("exit", Number(e.target.value))}
+                  onChange={(e) => setInt("exit", e.target.value)}
                 />
               </Field>
             </div>
@@ -304,10 +403,20 @@ export function BacktestForm({
       {!ctp && (
         <div className="grid cols-2">
           <Field label="起始日期" hint="可空">
-            <input value={value.from} onChange={(e) => set("from", e.target.value)} />
+            <input
+              type="date"
+              value={value.from}
+              max={value.to || undefined}
+              onChange={(e) => set("from", e.target.value)}
+            />
           </Field>
           <Field label="结束日期" hint="可空">
-            <input value={value.to} onChange={(e) => set("to", e.target.value)} />
+            <input
+              type="date"
+              value={value.to}
+              min={value.from || undefined}
+              onChange={(e) => set("to", e.target.value)}
+            />
           </Field>
         </div>
       )}
@@ -321,7 +430,7 @@ export function BacktestForm({
               // error 的口径已在 readinessErr 里汇总，这里只补 warning / ok 的提示（如主连换月口径）。
               const notes =
                 r.level !== "error" && r.messages.length > 0 ? `，${r.messages.join("；")}` : "";
-              return `${r.dataset} ${status}（${r.bars} 根，${r.first ?? "-"} ~ ${r.last ?? "-"}）${notes}`;
+              return `${instrumentLabel(r.name, r.instrument)} ${r.period} ${status}（${r.bars} 根，${r.first ?? "-"} ~ ${r.last ?? "-"}）${notes}`;
             })
             .join("；")}
           {readinessErr ? ` ${readinessErr}` : ""}

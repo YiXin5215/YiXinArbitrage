@@ -733,7 +733,7 @@ mod tests {
     fn contract_falls_back_to_product_spec() {
         let s = InstrumentSpecs::new();
         let spec = s.get(&"rb2601".parse().unwrap()).unwrap();
-        assert_eq!(spec.id.to_string(), "rb");
+        assert_eq!(spec.id.to_string(), "SHFE.rb");
         assert_eq!(spec.tick_size, 1.0);
         assert_eq!(s.tick_size(&"SHFE.xx2601".parse().unwrap()), 1.0);
     }

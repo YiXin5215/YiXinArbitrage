@@ -145,7 +145,7 @@ export function SpreadTrigger({
           </select>
         </Field>
         <div>
-          <span className="muted small">当前信号</span>
+          <span className="mini-label">当前信号</span>
           <div className="mono">
             {config.metric === "z"
               ? liveZ === null

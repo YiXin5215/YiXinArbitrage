@@ -2,10 +2,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { api } from "./api";
 import { errorText } from "./format";
 import { Icon } from "./icons";
+import { InstrumentNamesProvider } from "./instrumentNames";
 import { applyStoredTheme, useTheme } from "./theme";
 import { useMarketFeed } from "./hooks/useMarketFeed";
 import type { AppInfo, InstrumentSpec, StrategyInfo } from "./types";
-import { ErrorBanner, Kbd, PageLoading } from "./ui";
+import { ConfirmHost, ErrorBanner, Kbd, PageLoading, Toaster, confirmAction, toast } from "./ui";
 import { AccountManager } from "./components/AccountManager";
 import { currentModule, groupModules, resolveModules } from "./modules/registry";
 import type { AppModule, ProductKind } from "./modules/types";
@@ -144,10 +145,23 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
       } catch {
         // 读取失败时按无会话处理。
       }
-      if (running && !window.confirm("切换行情源会停止当前交易会话并断开行情推送，是否继续？")) {
-        return false;
+      if (running) {
+        const ok = await confirmAction({
+          title: "切换行情源",
+          message: "切换行情源会停止当前交易会话并断开行情推送，是否继续？",
+          confirmText: "停止并切换",
+          danger: true,
+        });
+        if (!ok) return false;
+        const stopped = await api.stopTrading().then(
+          () => true,
+          () => false,
+        );
+        toast(
+          stopped ? "交易会话已停止，行情源已切换" : "行情源已切换，但交易会话停止失败，请到交易台检查",
+          stopped ? "success" : "error",
+        );
       }
-      if (running) await api.stopTrading().catch(() => undefined);
       await api.mdStop().catch(() => undefined);
     }
     setSource(chosen);
@@ -216,9 +230,10 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
   };
 
   return (
-    <div
-      className={`app ${navCollapsed ? "nav-collapsed" : ""} ${navOpen ? "nav-open" : ""}`}
-    >
+    <InstrumentNamesProvider instruments={instruments}>
+      <div
+        className={`app ${navCollapsed ? "nav-collapsed" : ""} ${navOpen ? "nav-open" : ""}`}
+      >
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">
@@ -376,7 +391,11 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
       )}
 
       {picking && <AccountManager defaultSource={source} onConfirm={confirmSource} />}
-    </div>
+      {/* 全局反馈层：确认弹窗与轻提示都只在这里挂载一次。 */}
+      <ConfirmHost />
+      <Toaster />
+      </div>
+    </InstrumentNamesProvider>
   );
 }
 
@@ -440,7 +459,7 @@ function CommandPalette({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="输入合约代码（rb2601）或页面名称…"
+            placeholder="输入合约标识（SHFE.rb2601）或页面名称…"
             onKeyDown={(e) => {
               if (e.key === "Escape") onClose();
               if (e.key === "ArrowDown") {

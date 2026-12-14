@@ -2,4 +2,4 @@
 
 mod data;
 
-pub use data::{DataHub, DataService};
+pub use data::{DataHub, DataService, DataTaskControl};

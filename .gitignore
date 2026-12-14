@@ -27,6 +27,7 @@ src-tauri/gen
 
 # 本机账户配置（含明文凭据，严禁入库）；示例见 config/app.example.toml
 /config/app.toml
+/config/app.arbitrage.toml
 # 运行期实例状态（由程序按需生成）
 /config/instances.json
 # CTP 合约表（启动时自动拉取重建，约 1.4 万条 / 5MB；缺失时回退内置规格表）

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { errorText } from "../format";
+import { useInstrumentNames } from "../instrumentNames";
 import type { ComplianceEntry, JournalArchive } from "../types";
 import { Empty, ErrorBanner, Field } from "../ui";
 
@@ -30,6 +31,7 @@ export function CompliancePanel() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const { labelOf } = useInstrumentNames();
 
   const days = index.find((a) => a.name === account)?.days ?? [];
 
@@ -163,7 +165,7 @@ export function CompliancePanel() {
                 <tr key={`${r.ts}-${r.kind}-${i}`}>
                   <td className="mono">{stamp(r.ts)}</td>
                   <td>{KIND_TEXT[r.kind] ?? r.kind}</td>
-                  <td className="mono">{r.instrument ?? "-"}</td>
+                  <td className="mono">{r.instrument ? labelOf(r.instrument) : "-"}</td>
                   <td className="mono muted">{r.code ?? "-"}</td>
                   <td className="muted">{r.message}</td>
                 </tr>
@@ -175,7 +177,7 @@ export function CompliancePanel() {
 
       <p className="muted small">
         共 {rows.length} 条（单次最多读 1000 条，完整数据看文件）。原始 JSONL：
-        logs/compliance/&lt;账户&gt;/&lt;YYYYMMDD&gt;.jsonl；运行日志：logs/yixintrader.log.*。
+        logs/arbitrage/compliance/&lt;账户&gt;/&lt;YYYYMMDD&gt;.jsonl；运行日志：logs/arbitrage/yixinarbitrage.log.*。
       </p>
     </>
   );

@@ -123,6 +123,10 @@ struct ComplianceCursor {
     last_reject: Option<String>,
     /// 已写盘的柜台拒单号。
     rejected_orders: HashSet<OrderId>,
+    /// 上次写盘的笔数统计（报单, 撤单）。
+    stats_mark: Option<(u32, u32)>,
+    /// 上次写笔数统计的时间：限频，避免快照轮询写满日志。
+    stats_ts: Option<chrono::NaiveDateTime>,
 }
 
 /// 枚举转 snake_case 字符串（与前端类型同一套命名），用作合规日志的 code。
@@ -330,13 +334,20 @@ impl TradingService {
                 )));
             }
         }
+        let subscribed: Vec<InstrumentId> = spec
+            .instruments
+            .iter()
+            .filter_map(|inst| inst.parse::<InstrumentId>().ok())
+            .collect();
         let slot = StrategySlot::new(
             spec.name.clone(),
             self.registry.describe(&spec.strategy),
             spec.enabled,
             strategy,
             specs,
-        );
+        )
+        // 实例只接收自身合约的行情：多标的会话里否则会读到别家标的价格。
+        .with_instruments(subscribed);
         let id = self.lock().add_slot(slot)?;
         self.instance_specs
             .lock()
@@ -447,7 +458,7 @@ impl TradingService {
 
     /// 绑定合规日志目录：风控拦截、柜台拒单、连接事件按日 JSONL 落盘。
     ///
-    /// 与 `logs/yixintrader.log.*` 的分工：后者给人看，这里给监管/柜台取证。
+    /// 与 `logs/arbitrage/yixinarbitrage.log.*` 的分工：后者给人看，这里给监管/柜台取证。
     pub fn with_compliance(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.compliance = Some(Mutex::new(ComplianceJournal::new(dir)));
         self
@@ -650,6 +661,7 @@ impl TradingService {
             mode: self.mode.as_str().to_string(),
             instrument: None,
             code: None,
+            source: Some("local_risk".into()),
             message: format!(
                 "批量撤单（{label}）：已提交 {} 笔，失败 {} 笔，频控中止 {} 笔，未命中 {} 笔{halted}",
                 report.submitted, report.failed, report.throttled, report.skipped
@@ -715,6 +727,7 @@ impl TradingService {
                     mode: mode.clone(),
                     instrument: None,
                     code: snake(&alert.code),
+                    source: Some("local_risk".into()),
                     message: format!("[{:?}] {}", alert.level, alert.message),
                 });
             }
@@ -738,6 +751,7 @@ impl TradingService {
                     mode: mode.clone(),
                     instrument: None,
                     code: None,
+                    source: Some("local_risk".into()),
                     message,
                 });
                 cursor.halt_reason = live.halt_reason.clone();
@@ -753,6 +767,7 @@ impl TradingService {
                         mode: mode.clone(),
                         instrument: None,
                         code: None,
+                        source: Some("local_risk".into()),
                         message: reject.clone(),
                     });
                     cursor.last_reject = Some(reject.clone());
@@ -770,6 +785,7 @@ impl TradingService {
                         mode: mode.clone(),
                         instrument: None,
                         code: snake(&event.state),
+                        source: Some("ctp".into()),
                         message: match &event.detail {
                             Some(detail) => format!("{}（{detail}）", event.state.label()),
                             None => format!("柜台状态：{}", event.state.label()),
@@ -778,7 +794,8 @@ impl TradingService {
                 }
             }
 
-            // 5) 柜台/交易所拒单（含错误码，已写入 `Order.message`）。
+            // 5) 柜台/交易所拒单：把 `Order.message` 里的 `error_id` 结构化，
+            //    这样「错误码 / 错误原文 / 来源 / 发生时间」四项都能独立检索。
             for order in &live.orders {
                 if order.status != OrderStatus::Rejected {
                     continue;
@@ -786,19 +803,51 @@ impl TradingService {
                 if !cursor.rejected_orders.insert(order.id) {
                     continue;
                 }
+                let raw = order.message.as_deref().unwrap_or("未带错误说明");
+                let (code, detail) = crate::compliance::split_ctp_error(raw);
                 entries.push(ComplianceEntry {
                     ts: order.updated_at,
                     kind: ComplianceKind::OrderRejected,
                     account: account.clone(),
                     mode: mode.clone(),
                     instrument: Some(order.request.instrument.to_string()),
+                    code,
+                    source: Some("ctp".into()),
+                    message: format!("委托 #{} 被柜台拒绝：{detail}", order.id),
+                });
+            }
+
+            // 6) 报撤单笔数统计快照：计数有变化且距上次留痕 ≥ 60 秒时记一条。
+            //    与快照轮询同源，既满足「监测记录可追溯」，又不会刷爆日志。
+            let stats = &live.risk_stats;
+            let mark = (stats.orders_today, stats.cancels_today);
+            let due = cursor
+                .stats_ts
+                .map_or(true, |ts| (now - ts).num_seconds() >= 60);
+            if mark != (0, 0) && due && cursor.stats_mark != Some(mark) {
+                entries.push(ComplianceEntry {
+                    ts: now,
+                    kind: ComplianceKind::StatsSnapshot,
+                    account: account.clone(),
+                    mode: mode.clone(),
+                    instrument: None,
                     code: None,
+                    source: Some("local_risk".into()),
                     message: format!(
-                        "委托 #{} 被柜台拒绝：{}",
-                        order.id,
-                        order.message.as_deref().unwrap_or("未带错误说明")
+                        "笔数统计：报单 {} 笔 / 撤单 {} 笔 / 合计 {} 笔（上限 {} 笔）；被拒 报单 {} 撤单 {}；重复 报单 {} 撤单 {}；涉及合约 {} 个",
+                        stats.orders_today,
+                        stats.cancels_today,
+                        stats.requests_today,
+                        stats.max_requests_per_day,
+                        stats.rejected_today,
+                        stats.cancel_rejected_today,
+                        stats.dup_orders_today,
+                        stats.dup_cancels_today,
+                        stats.by_instrument.len(),
                     ),
                 });
+                cursor.stats_mark = Some(mark);
+                cursor.stats_ts = Some(now);
             }
         }
 
@@ -926,7 +975,7 @@ pub fn fetch_ctp_instruments(
 mod tests {
     use super::*;
     use yixin_core::{
-        Direction, InstrumentId, Money, Offset, Order, OrderRequest, OrderStatus, Price,
+        Direction, InstrumentId, Money, Offset, Order, OrderRequest, OrderStatus, ParamValue, Price,
     };
 
     fn trade(id: &str, day: u32) -> Trade {
@@ -1177,14 +1226,14 @@ mod tests {
 
         // 参数编辑：热加载后参数快照刷新，镜像配置同步为新参数且回到启用。
         let mut spec = service.instance_spec(view.id).unwrap();
-        spec.params.insert("entry".into(), 30.0);
+        spec.params.insert("entry".into(), ParamValue::Number(30.0));
         let reloaded = service
             .reload_instance(view.id, Box::new(Idle), "breakout")
             .unwrap();
         assert!(reloaded.enabled, "热加载会把实例重新启用");
         service.update_instance_spec(view.id, spec).unwrap();
         let saved = service.instance_spec(view.id).unwrap();
-        assert_eq!(saved.params.get("entry"), Some(&30.0));
+        assert_eq!(saved.params.get("entry"), Some(&ParamValue::Number(30.0)));
         assert!(saved.enabled, "镜像配置跟着热加载同步为启用");
 
         // 移除：引擎与镜像同步清空。

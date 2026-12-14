@@ -1,7 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-exclude = ["src-tauri", "apps/*/src-tauri"]
+# src-tauri：套利桌面端应用壳（唯一的桌面端），独立解析依赖，不参与根 workspace 的
+# cargo build / test。
+exclude = ["src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

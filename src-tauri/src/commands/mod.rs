@@ -1,10 +1,8 @@
 //! Tauri 命令层：按业务模块分组，每个文件只是对应模块服务层的薄壳。
 //!
-//! 命令按 Cargo 特性装配：`strategy` 启用策略源码/参数优化/策略实例，
-//! `arbitrage` 启用价差预览；实时交易、回测与基础命令两端共用。
+//! 命令按 Cargo 特性装配：实时交易、回测与基础命令常驻，价差预览属于套利模块。
 //! `generate_handler!` 是编译期宏，无法运行时合并，这里分组注册后按命令名分发。
 
-#[cfg(feature = "arbitrage")]
 pub(crate) mod arbitrage;
 pub(crate) mod base;
 pub(crate) mod strategy_trading;
@@ -16,9 +14,6 @@ pub(crate) use strategy_trading::*;
 pub(crate) fn manifest() -> Vec<&'static str> {
     let mut names = base::names().to_vec();
     names.extend_from_slice(strategy_trading::names());
-    #[cfg(feature = "strategy")]
-    names.extend_from_slice(strategy_trading::CTA_NAMES);
-    #[cfg(feature = "arbitrage")]
     names.extend_from_slice(arbitrage::names());
     names
 }
@@ -49,8 +44,10 @@ fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         export_dataset,
         generate_mock,
         import_csv,
+        import_csv_batch,
         import_history,
         update_from_sina,
+        cancel_data_task,
         list_contracts,
         market_overview,
         get_market,
@@ -63,6 +60,7 @@ fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         // ---- 策略交易：数据质检 / 回测 / 实时交易 ----
         check_quality,
         run_backtest,
+        run_backtest_source,
         export_report,
         start_paper,
         stop_trading,
@@ -85,6 +83,8 @@ fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         journal_index,
         order_journal,
         trade_journal,
+        trade_journal_export,
+        order_journal_export,
         compliance_index,
         compliance_day,
         compliance_export,
@@ -93,21 +93,13 @@ fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
     ]
 }
 
-/// 应用壳注册的命令处理器：先按命令名分发到特性专用的处理器，再落到共用命令。
+/// 应用壳注册的命令处理器：先按命令名分发到套利命令，再落到共用命令。
 pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     let shared = shared_handler();
-    #[cfg(feature = "strategy")]
-    let cta = strategy_trading::cta_handler();
-    #[cfg(feature = "arbitrage")]
     let arb = arbitrage::handler();
 
     move |invoke| {
         let command = invoke.message.command();
-        #[cfg(feature = "strategy")]
-        if strategy_trading::CTA_NAMES.contains(&command) {
-            return cta(invoke);
-        }
-        #[cfg(feature = "arbitrage")]
         if arbitrage::names().contains(&command) {
             return arb(invoke);
         }

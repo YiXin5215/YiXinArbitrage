@@ -9,7 +9,26 @@ use crate::dto::{
 };
 use crate::error::{AppError, AppResult};
 
-use super::{DataService, parse_instrument};
+use super::{DataService, DataTaskControl, parse_instrument};
+
+/// 删除整棵目录。
+///
+/// Windows 上被删除文件的句柄释放有延迟，`remove_dir_all` 首次可能返回
+/// 「目录不是空的」（os error 145），稍等重试即可；目录本就不存在视为成功。
+fn remove_dir_all_retry(path: &std::path::Path) -> AppResult<()> {
+    let mut last = None;
+    for _ in 0..5 {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+    Err(last.expect("至少尝试过一次").into())
+}
 
 impl DataService {
     /// 数据质量体检：重复时间戳、OHLC 非法、涨跌停越界、成交量为零、缺失交易日等。
@@ -25,50 +44,64 @@ impl DataService {
     ///
     /// `limit` 可选截断数据集数量（大库上控制同步命令耗时）；结果按数据集名升序。
     pub fn validate_store_all(&self, limit: Option<usize>) -> AppResult<StoreQualityReport> {
+        self.validate_store_all_with(limit, None)
+    }
+
+    /// 带进度与取消的整库巡检：每个数据集处理前检查取消，处理后上报进度。
+    pub fn validate_store_all_with(
+        &self,
+        limit: Option<usize>,
+        control: Option<&DataTaskControl>,
+    ) -> AppResult<StoreQualityReport> {
         let mut datasets = self.datasets()?;
         if let Some(limit) = limit {
             datasets.truncate(limit);
         }
+        let total = datasets.len();
         let store = self.store();
         let mut report = StoreQualityReport::default();
-        for dataset in datasets {
-            let (instrument, period) = match dataset.split_once('/') {
-                Some((i, p)) => (i, p),
-                None => {
-                    report.skipped += 1;
-                    continue;
+        for (idx, dataset) in datasets.into_iter().enumerate() {
+            // 逐数据集检查取消，命中后立即返回明确错误。
+            if let Some(c) = control {
+                c.check_cancel()?;
+            }
+            let mut skipped = false;
+            if let Some((instrument, period)) = dataset.split_once('/') {
+                match instrument.parse::<InstrumentId>() {
+                    Ok(id) => match store.load(&id, period, None, None) {
+                        Ok(bars) => {
+                            let quality = validate_bars(dataset.clone(), &bars);
+                            let errors = quality.error_count();
+                            let warnings = quality.warning_count();
+                            report.errors += errors;
+                            report.warnings += warnings;
+                            report.items.push(DatasetQualitySummary {
+                                dataset: dataset.clone(),
+                                bars: quality.rows,
+                                trading_days: quality.trading_days,
+                                ok: quality.ok,
+                                errors,
+                                warnings,
+                                first_issue: quality.issues.first().map(|i| i.detail.clone()),
+                            });
+                            report.checked += 1;
+                        }
+                        Err(e) => {
+                            tracing::warn!(dataset = %dataset, error = %e, "整库巡检读取失败，已跳过");
+                            skipped = true;
+                        }
+                    },
+                    Err(_) => skipped = true,
                 }
-            };
-            let id: InstrumentId = match instrument.parse() {
-                Ok(id) => id,
-                Err(_) => {
-                    report.skipped += 1;
-                    continue;
-                }
-            };
-            let bars = match store.load(&id, period, None, None) {
-                Ok(bars) => bars,
-                Err(e) => {
-                    tracing::warn!(dataset = %dataset, error = %e, "整库巡检读取失败，已跳过");
-                    report.skipped += 1;
-                    continue;
-                }
-            };
-            let quality = validate_bars(dataset.clone(), &bars);
-            let errors = quality.error_count();
-            let warnings = quality.warning_count();
-            report.errors += errors;
-            report.warnings += warnings;
-            report.items.push(DatasetQualitySummary {
-                dataset,
-                bars: quality.rows,
-                trading_days: quality.trading_days,
-                ok: quality.ok,
-                errors,
-                warnings,
-                first_issue: quality.issues.first().map(|i| i.detail.clone()),
-            });
-            report.checked += 1;
+            } else {
+                skipped = true;
+            }
+            if skipped {
+                report.skipped += 1;
+            }
+            if let Some(c) = control {
+                c.progress(idx + 1, total, dataset, report.skipped);
+            }
         }
         Ok(report)
     }
@@ -81,6 +114,9 @@ impl DataService {
             .into_iter()
             .map(|ds| DatasetDetail {
                 dataset: format!("{}/{}", ds.instrument, ds.period),
+                name: parse_instrument(&ds.instrument)
+                    .map(|id| self.instrument_name(&id))
+                    .unwrap_or_default(),
                 instrument: ds.instrument,
                 period: ds.period.clone(),
                 bars: ds.coverage.bar_count,
@@ -161,7 +197,7 @@ impl DataService {
             report.files += stats.iter().map(|s| s.files).sum::<usize>();
             report.bytes += stats.iter().map(|s| s.bytes).sum::<u64>();
             if !dry_run && self.tick_root().is_dir() {
-                std::fs::remove_dir_all(self.tick_root())?;
+                remove_dir_all_retry(&self.tick_root())?;
             }
         }
         if !dry_run {
@@ -201,7 +237,7 @@ impl DataService {
                     has_persisted = true;
                     continue;
                 }
-                std::fs::remove_dir_all(period.path())?;
+                remove_dir_all_retry(&period.path())?;
                 removed.push(format!("{instrument_name}/{name}"));
             }
             if !has_persisted {

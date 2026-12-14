@@ -89,7 +89,7 @@ export const MAIN_OVERLAYS: readonly MainOverlay[] = ["ma", "ema", "boll", "chan
 export const SUB_INDICATORS: readonly SubIndicator[] = ["none", "macd", "kdj", "rsi", "atr"];
 
 /** localStorage 键名；升版改字段结构时递增后缀并兼容旧数据。 */
-export const INDICATOR_SETTINGS_KEY = "yixintrader.indicatorSettings.v1";
+export const INDICATOR_SETTINGS_KEY = "yixinarbitrage.indicatorSettings.v1";
 
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -169,6 +169,16 @@ function rollingExtreme(
     if (i >= n - 1 && deque.length > head) out[i] = values[deque[head]] as number;
   }
   return out;
+}
+
+/** N 周期滚动最高值（窗口内只统计有效值）。 */
+export function highest(values: readonly (number | null)[], period: number): Series {
+  return rollingExtreme(values, period, true);
+}
+
+/** N 周期滚动最低值（窗口内只统计有效值）。 */
+export function lowest(values: readonly (number | null)[], period: number): Series {
+  return rollingExtreme(values, period, false);
 }
 
 /** 布林带：中轨为 SMA，上下轨为 中轨 ± mult × 总体标准差。 */

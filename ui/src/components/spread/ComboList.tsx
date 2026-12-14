@@ -36,12 +36,14 @@ export function ComboList({
             <button
               key={c.id}
               className={c.id === activeId ? "active" : ""}
+              aria-current={c.id === activeId ? "true" : undefined}
               onClick={() => onSelect(c.id)}
             >
               {/* 名字由两腿派生（spreadBook.comboName），与监控矩阵同一口径。 */}
-              <span className="mono">{c.name}</span>
-              <span className="muted small">
-                {MODE_TEXT[c.mode]} · 价差 {liveSpread[c.id] ?? "-"}
+              <span className="mono combo-name">{c.name}</span>
+              <span className="combo-meta">
+                {MODE_TEXT[c.mode]} · 价差
+                <b className="mono combo-spread">{liveSpread[c.id] ?? "-"}</b>
               </span>
             </button>
           ))}
@@ -54,7 +56,7 @@ export function ComboList({
         <button className="ghost" onClick={onDuplicate} disabled={!activeId}>
           复制
         </button>
-        <button className="ghost" onClick={onDelete} disabled={!activeId}>
+        <button className="ghost danger-ghost" onClick={onDelete} disabled={!activeId}>
           删除
         </button>
       </div>

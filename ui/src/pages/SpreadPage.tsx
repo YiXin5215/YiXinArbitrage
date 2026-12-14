@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, onTradingError, onTradingSnapshot, onTradingStopped } from "../api";
 import { BacktestResultView } from "../components/BacktestResultView";
 import { SpreadCandleChart } from "../components/SpreadCandleChart";
@@ -22,6 +22,7 @@ import {
   type StopLevelsInput,
 } from "../components/Trading";
 import { errorText, num } from "../format";
+import { useInstrumentNames } from "../instrumentNames";
 import type { MarketFeed } from "../hooks/useMarketFeed";
 import { executePairOrder, type PairExecState } from "../pairExecutor";
 import {
@@ -61,13 +62,14 @@ import type {
   InstrumentSpec,
   LiveSnapshot,
   ManualOrder,
+  MdTick,
   Position,
   SessionRequest,
   SpreadLatest,
   SpreadPreview,
   TradingSnapshot,
 } from "../types";
-import { Card, Empty, ErrorBanner, Stat, Tabs } from "../ui";
+import { Card, Empty, ErrorBanner, Stat, Tabs, confirmAction, toast } from "../ui";
 
 type BottomTab = "positions" | "orders" | "fills";
 type LegTab = "a" | "b";
@@ -76,6 +78,12 @@ type ChartView = "candle" | "z";
 type Zone = "trade" | "backtest";
 
 const DAY_MS = 86_400_000;
+
+/** 空持仓共用引用：避免每帧传新数组击穿子组件 memo。 */
+const NO_POSITIONS: Position[] = [];
+/** 监控矩阵与组合列表按抽样行情（5Hz）刷新，memo 后不再随每帧 tick 重渲染。 */
+const SpreadMatrixMemo = memo(SpreadMatrix);
+const ComboListMemo = memo(ComboList);
 
 /** 近 7 天，避免每次分钟统计都全量加载历史。 */
 const recentFrom = (): string =>
@@ -206,6 +214,17 @@ export default function SpreadPage({
 
   /** 两腿最新行情来自全局 feed（含买卖盘），页面不再自建 tick 缓存。 */
   const ticks = feed.latestTicks;
+
+  /** 监控矩阵与组合列表专用行情：5Hz 抽样，避免两张表随 60fps tick 全量重算。 */
+  const [slowTicks, setSlowTicks] = useState<Record<string, MdTick>>(ticks);
+  const ticksRef = useRef(ticks);
+  ticksRef.current = ticks;
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSlowTicks((prev) => (prev === ticksRef.current ? prev : ticksRef.current));
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // 组账本归集：带 combo 标签的成交按 tradeId 去重进账本；成交流水是增量来源。
   // 标签在快照收口回填（后端按 order_id 反查订单），这里只管归集与去重。
@@ -464,47 +483,63 @@ export default function SpreadPage({
   const ctpReady = Boolean(gateway?.logged_in && gateway.settle_confirmed);
   const canTrade = running && (!isCtp || ctpReady);
   const fromGateway = Boolean(isCtp && gateway?.logged_in);
-  const positions: Position[] = fromGateway ? (gateway?.positions ?? []) : (snap?.positions ?? []);
+  const positions: Position[] = fromGateway
+    ? (gateway?.positions ?? NO_POSITIONS)
+    : (snap?.positions ?? NO_POSITIONS);
   const orders = fromGateway ? (gateway?.orders ?? []) : (snap?.orders ?? []);
   const fills = snap?.fills ?? [];
 
-  const legSet = new Set([legA, legB].filter(Boolean));
-  const legPositions = positions.filter((p) => legSet.has(p.instrument));
-  const legOrders = orders.filter((o) => legSet.has(o.request.instrument));
-  const legFills = fills.filter((f) => legSet.has(f.instrument));
-  const lastPrices: Record<string, number> = {
-    ...(snap?.last_prices ?? {}),
-    ...Object.fromEntries(
-      Object.entries(ticks)
-        .filter(([, t]) => t.last > 0)
-        .map(([k, t]) => [k, t.last]),
-    ),
-  };
+  // 腿过滤只依赖持仓/委托/成交，与高频行情解耦，避免每个 tick 重新过滤+排序。
+  const legSet = useMemo(() => new Set([legA, legB].filter(Boolean)), [legA, legB]);
+  const legPositions = useMemo(
+    () => positions.filter((p) => legSet.has(p.instrument)),
+    [positions, legSet],
+  );
+  const legOrders = useMemo(
+    () => orders.filter((o) => legSet.has(o.request.instrument)),
+    [orders, legSet],
+  );
+  const legFills = useMemo(
+    () => fills.filter((f) => legSet.has(f.instrument)),
+    [fills, legSet],
+  );
+  const lastPrices = useMemo<Record<string, number>>(() => {
+    const out: Record<string, number> = { ...(snap?.last_prices ?? {}) };
+    for (const [code, t] of Object.entries(ticks)) {
+      if (t.last > 0) out[code] = t.last;
+    }
+    return out;
+  }, [snap?.last_prices, ticks]);
 
   const specOf = feed.specOf;
+  const { labelOf } = useInstrumentNames();
 
-  const quoteOf = (code: string): LegQuote => {
-    const t = ticks[code];
-    if (t)
+  /** 按代码取最新盘口：优先实时 tick，其次行情缓存；下单前校验复用。 */
+  const quoteOf = useCallback(
+    (code: string): LegQuote => {
+      const t = ticks[code];
+      if (t)
+        return {
+          last: t.last || null,
+          bid: t.bid1,
+          ask: t.ask1,
+          limit_up: t.limit_up,
+          limit_down: t.limit_down,
+        };
+      const q = feed.quotes.find((x) => x.instrument === code);
       return {
-        last: t.last || null,
-        bid: t.bid1,
-        ask: t.ask1,
-        limit_up: t.limit_up,
-        limit_down: t.limit_down,
+        last: q?.last ?? null,
+        bid: null,
+        ask: null,
+        limit_up: null,
+        limit_down: null,
       };
-    const q = feed.quotes.find((x) => x.instrument === code);
-    return {
-      last: q?.last ?? null,
-      bid: null,
-      ask: null,
-      limit_up: null,
-      limit_down: null,
-    };
-  };
+    },
+    [ticks, feed.quotes],
+  );
 
-  const quoteA = quoteOf(legA);
-  const quoteB = quoteOf(legB);
+  const quoteA = useMemo(() => quoteOf(legA), [quoteOf, legA]);
+  const quoteB = useMemo(() => quoteOf(legB), [quoteOf, legB]);
 
   const previewLatest = preview?.latest ?? null;
   const historyLatest = history?.latest ?? null;
@@ -551,6 +586,11 @@ export default function SpreadPage({
     if (!ta || !tb) return "";
     return ta >= tb ? ta : tb;
   })();
+  /** 实时点对象保持稳定引用：仅价差或时间变化才更新，避免击穿图表 memo。 */
+  const candleLive = useMemo(
+    () => (finiteSpread !== null && liveDt ? { dt: liveDt, value: finiteSpread } : null),
+    [finiteSpread, liveDt],
+  );
 
   // 手数口径与策略层一致：B 腿敞口取 A 腿的 β 倍，并按两腿乘数归一。
   const multA = specOf(legA)?.multiplier ?? 1;
@@ -560,9 +600,13 @@ export default function SpreadPage({
   const lotsB = hedge.b;
 
   /** 组账本口径的两腿浮动盈亏视图（元）：只统计本组合成交归集，不扫账户持仓。 */
-  const comboRisk = combo
-    ? comboRiskOf(combo.id, legA, legB, ledger, instruments, (id) => lastPrices[id] ?? 0)
-    : null;
+  const comboRisk = useMemo(
+    () =>
+      combo
+        ? comboRiskOf(combo.id, legA, legB, ledger, instruments, (id) => lastPrices[id] ?? 0)
+        : null,
+    [combo, legA, legB, ledger, instruments, lastPrices],
+  );
   /** 熔断告警：开启 maxLoss 且组合浮亏已越过阈值。 */
   const killAlert = Boolean(
     combo &&
@@ -599,8 +643,9 @@ export default function SpreadPage({
       return null;
     }
     // points 最后一根是最新已完成样本；再取尾部 w-1 根与实时价差组成完整窗口。
-    const closes = points.map((p) => p.close);
-    const samples = [...closes.slice(closes.length - w, closes.length - 1), finiteSpread];
+    const start = Math.max(0, points.length - w);
+    const samples = points.slice(start, points.length - 1).map((p) => p.close);
+    samples.push(finiteSpread);
     const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
     const varSum = samples.reduce((a, b) => a + (b - mean) * (b - mean), 0);
     const std = Math.sqrt(varSum / (samples.length - 1));
@@ -611,6 +656,13 @@ export default function SpreadPage({
 
   /** 信号 z：tick 级滚动窗口优先，预热不足时回退分钟口径（liveZ）。 */
   const signalZ = tickZ ?? liveZ;
+  /** z 曲线的实时点：fixed 用价差，diff/ols 用信号 z；引用稳定避免图表重绘。 */
+  const zLive = useMemo(() => {
+    if (combo?.mode === "fixed") {
+      return finiteSpread !== null && liveDt ? { dt: liveDt, value: finiteSpread } : null;
+    }
+    return signalZ !== null && liveDt ? { dt: liveDt, value: signalZ } : null;
+  }, [combo?.mode, finiteSpread, signalZ, liveDt]);
 
   // 告警判定：熔断浮亏 > 触及开仓阈值 > 回归平仓区间，同一组合同一类 60s 只响一次。
   // fixed 模式阈值是价差单位直接比；diff/ols 用实时 z 分。
@@ -641,18 +693,21 @@ export default function SpreadPage({
     // comboRisk 是每帧新对象，但判定走 60s 冷却重跑无害；列进依赖避免遗漏告警。
   }, [combo, finiteSpread, signalZ, killAlert, alertPrefs, comboRisk]);
 
-  const liveSpreadText: Record<string, string | null> = {};
-  for (const c of book.combos) {
-    const a = ticks[c.legA.trim()]?.last;
-    const b = ticks[c.legB.trim()]?.last;
-    if (!a || !b) {
-      liveSpreadText[c.id] = null;
-      continue;
+  const liveSpreadText = useMemo(() => {
+    const out: Record<string, string | null> = {};
+    for (const c of book.combos) {
+      const a = slowTicks[c.legA.trim()]?.last;
+      const b = slowTicks[c.legB.trim()]?.last;
+      if (!a || !b) {
+        out[c.id] = null;
+        continue;
+      }
+      // OLS 组合的 β 未在列表里估计，按 1:1 展示原始价差，点击后看图表口径。
+      const v = priceSpread(a, b, c, 1);
+      out[c.id] = Number.isFinite(v) ? num(v, 2) : null;
     }
-    // OLS 组合的 β 未在列表里估计，按 1:1 展示原始价差，点击后看图表口径。
-    const v = priceSpread(a, b, c, 1);
-    liveSpreadText[c.id] = Number.isFinite(v) ? num(v, 2) : null;
-  }
+    return out;
+  }, [book.combos, slowTicks]);
 
   const updateActive = (patch: Partial<SpreadParams>) => {
     setBook((prev) => ({
@@ -664,41 +719,55 @@ export default function SpreadPage({
     }));
   };
 
-  const selectCombo = (id: string) => {
-    setBook((prev) => ({ ...prev, activeId: id }));
-    setPreview(null);
-    setHistory(null);
-    setPreviewErr("");
-    setResult(null);
-    // 切组合时顺手确认两腿在订阅表里：当初并发首次订阅失败、或网关重启丢掉订阅的腿，
-    // 在切到这条组合时自动补上（已订阅的腿是空操作）。
-    const target = book.combos.find((c) => c.id === id);
-    if (target) {
-      const legs = [target.legA.trim(), target.legB.trim()].filter(
-        (leg) => leg && !isContinuousLeg(leg),
-      );
-      feed.ensureSubscribed(legs);
-    }
-  };
+  // 组合列表按 5Hz 抽样行情刷新，回调保持稳定引用才能命中 memo。
+  const combosRef = useRef(book.combos);
+  combosRef.current = book.combos;
 
-  const createCombo = () => {
+  const selectCombo = useCallback(
+    (id: string) => {
+      setBook((prev) => ({ ...prev, activeId: id }));
+      setPreview(null);
+      setHistory(null);
+      setPreviewErr("");
+      setResult(null);
+      // 切组合时顺手确认两腿在订阅表里：当初并发首次订阅失败、或网关重启丢掉订阅的腿，
+      // 在切到这条组合时自动补上（已订阅的腿是空操作）。
+      const target = combosRef.current.find((c) => c.id === id);
+      if (target) {
+        const legs = [target.legA.trim(), target.legB.trim()].filter(
+          (leg) => leg && !isContinuousLeg(leg),
+        );
+        feed.ensureSubscribed(legs);
+      }
+    },
+    [feed.ensureSubscribed],
+  );
+
+  const createCombo = useCallback(() => {
     const combo = newCombo();
     setBook((prev) => ({ ...prev, combos: [...prev.combos, combo], activeId: combo.id }));
     setPreview(null);
     setHistory(null);
     setResult(null);
-  };
+  }, []);
 
-  const duplicateCombo = () => {
+  const duplicateCombo = useCallback(() => {
     if (!combo) return;
     // 名字由两腿派生，副本与原件同名（id 不同）；改腿后自然分开，不再加「副本」后缀。
     const copy = newCombo(combo);
     setBook((prev) => ({ ...prev, combos: [...prev.combos, copy], activeId: copy.id }));
-  };
+  }, [combo]);
 
-  const deleteCombo = () => {
+  const deleteCombo = useCallback(async () => {
     if (!combo) return;
-    if (!window.confirm(`确认删除组合 ${combo.name}？`)) return;
+    const ok = await confirmAction({
+      title: "删除组合",
+      message: `确认删除组合 ${combo.name}？`,
+      confirmText: "删除",
+      danger: true,
+    });
+    if (!ok) return;
+    toast(`已删除组合 ${combo.name}`, "success");
     setBook((prev) => {
       const combos = prev.combos.filter((c) => c.id !== combo.id);
       return {
@@ -710,7 +779,7 @@ export default function SpreadPage({
     setPreview(null);
     setHistory(null);
     setResult(null);
-  };
+  }, [combo, confirmAction]);
 
   const runBacktest = async () => {
     if (!combo) return;
@@ -916,32 +985,35 @@ export default function SpreadPage({
    * 平仓单携带组合标签，成交归集回本组合账本；组账本手数超过账户可平
    * （手动干预过账户）时由后端拒绝并展示，不静默缩量。
    */
-  const flattenCombo = async (c: SpreadCombo) => {
-    setError("");
-    try {
-      const legs = comboLegsOf(ledger, c.id);
-      if (legs.length === 0) {
-        setNote(`${c.name}：组账本无持仓`);
-        return;
-      }
-      let submitted = 0;
-      for (const l of legs) {
-        // 多单平卖、空单平买。
-        if (l.longQty > 0) {
-          const r = await api.closePosition(l.instrument, "long", l.longQty, null, c.id);
-          submitted += r.submitted.length;
+  const flattenCombo = useCallback(
+    async (c: SpreadCombo) => {
+      setError("");
+      try {
+        const legs = comboLegsOf(ledger, c.id);
+        if (legs.length === 0) {
+          setNote(`${c.name}：组账本无持仓`);
+          return;
         }
-        if (l.shortQty > 0) {
-          const r = await api.closePosition(l.instrument, "short", l.shortQty, null, c.id);
-          submitted += r.submitted.length;
+        let submitted = 0;
+        for (const l of legs) {
+          // 多单平卖、空单平买。
+          if (l.longQty > 0) {
+            const r = await api.closePosition(l.instrument, "long", l.longQty, null, c.id);
+            submitted += r.submitted.length;
+          }
+          if (l.shortQty > 0) {
+            const r = await api.closePosition(l.instrument, "short", l.shortQty, null, c.id);
+            submitted += r.submitted.length;
+          }
         }
+        setNote(`${c.name}：按组账本平仓已提交 ${submitted} 笔`);
+        await refreshTrading();
+      } catch (e) {
+        setError(`熔断平仓失败：${errorText(e)}`);
       }
-      setNote(`${c.name}：按组账本平仓已提交 ${submitted} 笔`);
-      await refreshTrading();
-    } catch (e) {
-      setError(`熔断平仓失败：${errorText(e)}`);
-    }
-  };
+    },
+    [ledger, refreshTrading],
+  );
 
   const toPrice = (id: string, ticks: number | null) =>
     ticks === null ? null : ticks * (specOf(id)?.tick_size ?? 1);
@@ -1072,7 +1144,7 @@ export default function SpreadPage({
         <SpreadZone hint="组合与价差口径在此调整，回测区共用同一份；下方依次为图表与下单、持仓委托、全组合监控矩阵。">
           <div className="split">
             <Card dense title="套利组合" subtitle={`${book.combos.length} 个`}>
-              <ComboList
+              <ComboListMemo
                 combos={book.combos}
                 activeId={book.activeId}
                 liveSpread={liveSpreadText}
@@ -1106,7 +1178,7 @@ export default function SpreadPage({
             <Card
               dense
               className="spread-trade-chart"
-              title={combo ? `${combo.legA} - ${combo.legB}` : "组合行情"}
+              title={combo ? `${labelOf(combo.legA)} - ${labelOf(combo.legB)}` : "组合行情"}
               subtitle={previewLatest ? `最新 ${previewLatest.dt}` : "等待分钟统计"}
             >
               {combo ? (
@@ -1171,9 +1243,7 @@ export default function SpreadPage({
                         std={historyLatest?.std ?? null}
                         period={history?.period ?? combo.period}
                         unit={spreadUnit}
-                        live={
-                          finiteSpread !== null && liveDt ? { dt: liveDt, value: finiteSpread } : null
-                        }
+                        live={candleLive}
                         legs={historyLegs}
                         resetKey={`${combo.id}|candle|${combo.period}|${combo.mode}|${combo.priceSpace}`}
                         fill
@@ -1191,15 +1261,7 @@ export default function SpreadPage({
                       absolute={combo.mode === "fixed"}
                       period={preview.period}
                       unit={combo.mode === "fixed" ? spreadUnit : "z"}
-                      live={
-                        combo.mode === "fixed"
-                          ? finiteSpread !== null && liveDt
-                            ? { dt: liveDt, value: finiteSpread }
-                            : null
-                          : signalZ !== null && liveDt
-                            ? { dt: liveDt, value: signalZ }
-                            : null
-                      }
+                      live={zLive}
                       resetKey={`${combo.id}|z|${combo.mode}|${combo.priceSpace}`}
                       legs={previewLegs}
                       fill
@@ -1210,7 +1272,7 @@ export default function SpreadPage({
                   <p className="muted small">
                     口径 {spreadCalcText({ ...combo, lots: lotsB }, chartView === "candle" ? chartBeta : (previewLatest?.beta ?? null), lotsA)}
                     {" · "}单位 {spreadUnit} · 乘数 {num(multA, 0)}/{num(multB, 0)}
-                    {" · "}下方副图为两腿价格（A 左轴 {legA || "-"} / B 右轴 {legB || "-"}）
+                    {" · "}下方副图为两腿价格（A 左轴 {legA ? labelOf(legA) : "-"} / B 右轴 {legB ? labelOf(legB) : "-"}）
                     {" · "}断点处为非交易时段或单腿缺行情，不做插补
                   </p>
                   <p className="muted small">
@@ -1282,14 +1344,14 @@ export default function SpreadPage({
               dense
               className="spread-trade-single"
               title="单腿补单"
-              subtitle={legTab === "a" ? legA : legB}
+              subtitle={legTab === "a" ? labelOf(legA) : labelOf(legB)}
             >
               <Tabs
                 value={legTab}
                 onChange={setLegTab}
                 items={[
-                  { key: "a", label: `A 腿 ${legA || "-"}` },
-                  { key: "b", label: `B 腿 ${legB || "-"}` },
+                  { key: "a", label: `A 腿 ${legA ? labelOf(legA) : "-"}` },
+                  { key: "b", label: `B 腿 ${legB ? labelOf(legB) : "-"}` },
                 ]}
               />
               {combo && legTab === "a" && (
@@ -1368,17 +1430,17 @@ export default function SpreadPage({
               }
             >
               {matrixOpen ? (
-                <SpreadMatrix
+                <SpreadMatrixMemo
                   combos={book.combos}
                   stats={matrixStats}
                   statsAt={matrixAt}
-                  ticks={ticks}
-                  positions={snap?.positions ?? []}
+                  ticks={slowTicks}
+                  positions={snap?.positions ?? NO_POSITIONS}
                   ledger={ledger}
                   instruments={instruments}
                   activeId={book.activeId}
                   onSelect={selectCombo}
-                  onFlatten={(c) => void flattenCombo(c)}
+                  onFlatten={flattenCombo}
                 />
               ) : (
                 <p className="muted small">

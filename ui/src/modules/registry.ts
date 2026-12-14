@@ -62,5 +62,3 @@ export function groupModules(
 export function currentModule(list: AppModule[], key: string): AppModule {
   return list.find((m) => m.key === key) ?? list[0] ?? { ...deskModule, hint: "Alt+1" };
 }
-
-export type TabKey = string;

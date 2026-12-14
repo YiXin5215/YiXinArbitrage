@@ -220,6 +220,12 @@ fn start_md_gateway(
             yixin_data::BarBuilder,
         > = std::collections::BTreeMap::new();
         let mut last_emit: Option<std::time::Instant> = None;
+        // 实时 1m bar 事件按合约 1s 节流：同一根未完成 bar 一秒内变化多次，
+        // 前端只需要看到最新一版，避免每次 tick 都跨 IPC 序列化整根 bar。
+        let mut last_bar_emit: std::collections::BTreeMap<
+            yixin_core::InstrumentId,
+            std::time::Instant,
+        > = std::collections::BTreeMap::new();
         let mut tick_days: std::collections::BTreeSet<chrono::NaiveDate> =
             std::collections::BTreeSet::new();
         // 实时 bar 落盘后通知各页刷新；CTP 秒级推送，按分钟级节流广播。
@@ -318,7 +324,14 @@ fn start_md_gateway(
                     };
                     let _ = app_for_thread.emit("md-tick", &payload);
                     if let Some(bar) = builders.get(&t.instrument).and_then(|b| b.current()) {
-                        let _ = app_for_thread.emit("md-bar", md_bar_payload(bar, tick_size));
+                        let bar_now = std::time::Instant::now();
+                        let due = last_bar_emit
+                            .get(&t.instrument)
+                            .map_or(true, |p| bar_now.duration_since(*p) >= Duration::from_secs(1));
+                        if due {
+                            last_bar_emit.insert(t.instrument.clone(), bar_now);
+                            let _ = app_for_thread.emit("md-bar", md_bar_payload(bar, tick_size));
+                        }
                     }
                 }
                 Err(crossbeam_timeout) => {

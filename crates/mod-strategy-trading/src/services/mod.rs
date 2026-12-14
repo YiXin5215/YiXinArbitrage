@@ -6,6 +6,6 @@ mod replay;
 mod strategy;
 
 pub use backtest::BacktestService;
-pub use optimization::{OptimizationService, metrics_of};
+pub use optimization::{OptimizationService, OptimizeControl, metrics_of};
 pub use replay::{ReplayPlan, ReplayService};
 pub use strategy::StrategyService;

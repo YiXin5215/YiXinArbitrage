@@ -256,6 +256,9 @@ export function toSpreadBacktestRequest(p: SpreadParams): BacktestRequest {
     slippage_ticks: p.slippage ? Number(p.slippage) : null,
     // 套利双腿流动性差异大：默认限制到 bar 量的 10%，避免回测高估价差收益。
     max_fill_participation: 0.1,
+    // 套利回测默认关闭腿时序偏差，保持与手动回测同一撮合口径。
+    leg_delay_bars: null,
+    leg_delay_slip_ticks: null,
     // 跨期对锁默认按大边保证金（1.0）计优惠；跨品种组合可按交易所规则下调。
     margin_discount: 1.0,
     params: {},

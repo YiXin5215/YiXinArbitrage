@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { useInstrumentNames } from "../instrumentNames";
 import type { MarketQuote } from "../types";
 import { useFlash } from "../ui";
 import { periodLabel, priceDigits } from "../watchlist";
@@ -26,6 +27,7 @@ const WatchRowView = memo(function WatchRowView({
 }) {
   const q = row.quote;
   const flash = useFlash(q?.last);
+  const { labelOf } = useInstrumentNames();
   const tone = !q || q.change_pct === 0 ? "" : q.change_pct > 0 ? "up" : "down";
 
   return (
@@ -42,7 +44,7 @@ const WatchRowView = memo(function WatchRowView({
       }}
     >
       <span className="watch-code">
-        <span className="mono">{row.instrument}</span>
+        <span className="mono">{labelOf(row.instrument)}</span>
         <span className="watch-sub">
           {q ? periodLabel(q.period) : "无行情"}
           {streaming ? " · 实时" : ""}

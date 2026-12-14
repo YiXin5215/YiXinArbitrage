@@ -6,11 +6,12 @@ use yixin_app::dto::StrategyRef;
 use yixin_app::error::{AppError, AppResult};
 use yixin_app::modules::{Module, StrategyFactory, StrategyFactoryRegistry};
 use yixin_app::paths::AppPaths;
-use yixin_app::strategy_params::{over, over_count, over_i64, over_lots, over_min};
+use yixin_app::strategy_params::{numeric, over, over_count, over_i64, over_lots, over_min};
 use yixin_arbitrage::{
     PriceSpace, SpreadFixedParams, SpreadFixedStrategy, SpreadOlsParams, SpreadOlsStrategy,
     SpreadParams, SpreadStrategy,
 };
+use yixin_core::ParamValue;
 use yixin_strategy::Strategy;
 
 /// 套利模块。
@@ -38,9 +39,11 @@ impl StrategyFactory for ArbitrageFactory {
         &self,
         spec: &StrategyRef,
         _instrument: &str,
-        params: &HashMap<String, f64>,
+        params: &HashMap<String, ParamValue>,
         _paths: &AppPaths,
     ) -> AppResult<Option<Box<dyn Strategy>>> {
+        // 内置价差策略只吃数值参数：文本项忽略，与双均线工厂同一口径。
+        let params = &numeric(params);
         match spec {
             StrategyRef::Spread {
                 leg_a,

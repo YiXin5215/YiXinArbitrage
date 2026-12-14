@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yixin_core::{Bar, InstrumentId, Money, TradingCalendar};
+use yixin_core::{Bar, InstrumentId, Money, ParamValue, TradingCalendar};
 use yixin_data::InstrumentSpecs;
 use yixin_engine::{BacktestConfig, BacktestEngine, BacktestResult, ReportMeta, write_html};
 use yixin_strategy::Strategy;
@@ -16,6 +16,7 @@ use yixin_app::error::{AppError, AppResult};
 use yixin_app::modules::StrategyFactoryRegistry;
 use yixin_app::paths::AppPaths;
 use yixin_app::services::DataService;
+use yixin_app::strategy_params;
 
 use crate::strategy_factory::default_registry;
 
@@ -137,15 +138,57 @@ impl BacktestService {
     ) -> AppResult<Vec<Bar>> {
         let data = self.data();
         if instruments.len() == 1 {
-            return data.bars_for(&instruments[0], period, from, to, None);
+            let mut bars = data.bars_for(&instruments[0], period, from, to, None)?;
+            normalize_continuous(&instruments[0], &mut bars);
+            return Ok(bars);
         }
         // 多品种组合：逐合约加载后按时间归并，同一时间戳按合约代码稳定排序保证确定性。
         let mut all = Vec::new();
         for inst in instruments {
-            all.extend(data.bars_for(inst, period, from, to, None)?);
+            let mut bars = data.bars_for(inst, period, from, to, None)?;
+            normalize_continuous(inst, &mut bars);
+            all.append(&mut bars);
         }
         all.sort_by(|a, b| (a.dt, a.instrument.to_string()).cmp(&(b.dt, b.instrument.to_string())));
         Ok(all)
+    }
+
+    /// 主连换月计划：只有"由具体合约拼接"的主连才有换仓动作。
+    ///
+    /// 落盘主连（如导入的新浪 RB0 序列）本身就是连续数据，不存在换仓，返回空。
+    /// 具体合约腿也没有换仓，所以这里只对主连代码做一次拼接读取。
+    fn roll_plans(&self, req: &BacktestRequest) -> Vec<yixin_engine::RollPlan> {
+        let data = self.data();
+        let mut out = Vec::new();
+        for inst in Self::instruments_of(req) {
+            let Ok(id) = inst.parse::<InstrumentId>() else {
+                continue;
+            };
+            if !id.is_continuous() {
+                continue;
+            }
+            // 有主连日线目录说明读的是落盘主连，[`Self::load_bars_of`] 走的是直读分支。
+            if data
+                .describe(&id, "1d")
+                .map(|d| d.bars > 0)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            match data.continuous_result(&id, req.from, req.to, yixin_data::AdjustMode::None) {
+                Ok(res) => out.extend(res.rolls.into_iter().map(|r| yixin_engine::RollPlan {
+                    trading_day: r.trading_day,
+                    from: r.from,
+                    to: r.to,
+                    gap_ticks: r.gap_ticks,
+                })),
+                Err(e) => {
+                    tracing::warn!(instrument = %inst, error = %e, "读取换月计划失败，按不换月回测");
+                }
+            }
+        }
+        out.sort_by_key(|p| p.trading_day);
+        out
     }
 
     pub fn build_config(&self, req: &BacktestRequest) -> BacktestConfig {
@@ -164,6 +207,9 @@ impl BacktestService {
                 .margin_discount
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(0.0),
+            // 双腿时序偏差：后腿晚成交的撮合次数与额外滑点，0 为关闭。
+            leg_delay_bars: req.leg_delay_bars.unwrap_or(0),
+            leg_delay_slip_ticks: req.leg_delay_slip_ticks.unwrap_or(0).max(0),
             risk: Some(self.config.backtest_risk()),
             calendar: self.calendar.clone(),
             monte_carlo: req
@@ -174,23 +220,60 @@ impl BacktestService {
         }
     }
 
+    /// 构建策略：请求里的参数打底（含文本参数），扫参组合只覆盖数字项。
     pub fn build_strategy(
         &self,
         req: &BacktestRequest,
-        params: &HashMap<String, f64>,
+        overrides: &HashMap<String, f64>,
     ) -> AppResult<Box<dyn Strategy>> {
+        let params = strategy_params::merge_numeric(&req.params, overrides);
         self.registry
-            .build(&req.strategy, &req.instrument, params, &self.paths)
+            .build(&req.strategy, &req.instrument, &params, &self.paths)
     }
 
     pub fn run(&self, req: &BacktestRequest) -> AppResult<BacktestResult> {
         if req.is_tick() {
             // tick 模式：K 线数据集可能不存在，门禁改为「读到的 tick 非空」。
-            return self.run_with_params(req, &req.params);
+            return self.run_with_params(req, &HashMap::new());
         }
         // 门禁只在入口做一次：参数优化的每个组合复用同一批数据，不能逐次扫描目录。
         self.preflight(req)?;
-        self.run_with_params(req, &req.params)
+        self.run_with_params(req, &HashMap::new())
+    }
+
+    /// 导出报告专用：附带策略运行期变量采样（价差/z/双腿持仓序列）。
+    ///
+    /// 采集只在报告场景打开，普通回测与参数优化不付这份开销。
+    pub fn run_for_report(&self, req: &BacktestRequest) -> AppResult<BacktestResult> {
+        if req.is_tick() {
+            return self.run_with_params_opts(req, &HashMap::new(), true);
+        }
+        self.preflight(req)?;
+        self.run_with_params_opts(req, &HashMap::new(), true)
+    }
+
+    /// 用编辑器里的内容临时回测（M5 一键回测）：源码不落盘、不走注册表。
+    ///
+    /// 门禁、撮合参数与 [`Self::run`] 完全一致，只有策略来源不同；
+    /// 编译错误（含行列号）在这里直接返回，前端按语法错误展示。
+    pub fn run_source(
+        &self,
+        req: &BacktestRequest,
+        source: &str,
+        progress: Option<&mut dyn FnMut(yixin_engine::Progress)>,
+    ) -> AppResult<BacktestResult> {
+        let strategy = crate::inline::compile(&req.strategy, source, &req.instrument, &req.params)?;
+        if req.is_tick() {
+            let ticks = self.load_ticks(req)?;
+            let engine = BacktestEngine::new(self.build_config(req), self.specs.clone(), strategy)
+                .with_bar_period(&req.period);
+            return Ok(engine.run_ticks(&ticks, bar_seconds_of(&req.period), progress)?);
+        }
+        self.preflight(req)?;
+        let bars = self.load_bars(req)?;
+        let engine = BacktestEngine::new(self.build_config(req), self.specs.clone(), strategy)
+            .with_bar_period(&req.period);
+        Ok(engine.run(&bars, progress)?)
     }
 
     pub fn run_with_params(
@@ -198,12 +281,21 @@ impl BacktestService {
         req: &BacktestRequest,
         params: &HashMap<String, f64>,
     ) -> AppResult<BacktestResult> {
+        self.run_with_params_opts(req, params, false)
+    }
+
+    fn run_with_params_opts(
+        &self,
+        req: &BacktestRequest,
+        params: &HashMap<String, f64>,
+        collect_indicators: bool,
+    ) -> AppResult<BacktestResult> {
         if req.is_tick() {
             let ticks = self.load_ticks(req)?;
-            return self.run_slice_ticks(req, params, &ticks);
+            return self.run_slice_ticks_opts(req, params, &ticks, collect_indicators);
         }
         let bars = self.load_bars(req)?;
-        self.run_slice(req, params, &bars)
+        self.run_slice_opts(req, params, &bars, collect_indicators)
     }
 
     /// 在调用方给定的 bar 切片上回测（walk-forward 复用同一份数据，避免重复 IO）。
@@ -213,8 +305,22 @@ impl BacktestService {
         params: &HashMap<String, f64>,
         bars: &[Bar],
     ) -> AppResult<BacktestResult> {
+        self.run_slice_opts(req, params, bars, false)
+    }
+
+    fn run_slice_opts(
+        &self,
+        req: &BacktestRequest,
+        params: &HashMap<String, f64>,
+        bars: &[Bar],
+        collect_indicators: bool,
+    ) -> AppResult<BacktestResult> {
         let strategy = self.build_strategy(req, params)?;
-        let engine = BacktestEngine::new(self.build_config(req), self.specs.clone(), strategy);
+        let mut config = self.build_config(req);
+        config.collect_indicators = collect_indicators;
+        // 主连回测要按换月日平旧开新；具体合约与落盘主连拿到的是空计划，不做任何事。
+        config.rolls = self.roll_plans(req);
+        let engine = BacktestEngine::new(config, self.specs.clone(), strategy);
         Ok(engine.run(bars, None)?)
     }
 
@@ -225,8 +331,20 @@ impl BacktestService {
         params: &HashMap<String, f64>,
         ticks: &[yixin_core::Tick],
     ) -> AppResult<BacktestResult> {
+        self.run_slice_ticks_opts(req, params, ticks, false)
+    }
+
+    fn run_slice_ticks_opts(
+        &self,
+        req: &BacktestRequest,
+        params: &HashMap<String, f64>,
+        ticks: &[yixin_core::Tick],
+        collect_indicators: bool,
+    ) -> AppResult<BacktestResult> {
         let strategy = self.build_strategy(req, params)?;
-        let engine = BacktestEngine::new(self.build_config(req), self.specs.clone(), strategy);
+        let mut config = self.build_config(req);
+        config.collect_indicators = collect_indicators;
+        let engine = BacktestEngine::new(config, self.specs.clone(), strategy);
         Ok(engine.run_ticks(ticks, bar_seconds_of(&req.period), None)?)
     }
 
@@ -297,7 +415,7 @@ impl BacktestService {
     pub fn report_meta(
         &self,
         req: &BacktestRequest,
-        params: &HashMap<String, f64>,
+        params: &HashMap<String, ParamValue>,
     ) -> AppResult<ReportMeta> {
         // 价差组合按 A 腿取最小变动价位，标题与标的名展示双腿。
         let (tick_instrument, display_instrument) = match req.strategy.legs() {
@@ -465,7 +583,7 @@ impl BacktestService {
         req: &BacktestRequest,
         path: Option<PathBuf>,
     ) -> AppResult<PathBuf> {
-        let result = self.run(req)?;
+        let result = self.run_for_report(req)?;
         let meta = self.report_meta(req, &req.params)?;
         let path = path.unwrap_or_else(|| {
             let safe = req.instrument.replace('.', "_");
@@ -511,6 +629,25 @@ fn bar_seconds_of(period: &str) -> i64 {
         return d.max(1) * 86400;
     }
     60
+}
+
+/// 主连归一：把拼接出来的具体合约 bar 的 `instrument` 改成品种代码。
+///
+/// `bars_for` 对 `rb` 这类主连代码是用同品种具体合约拼接的，bar 里带的是 `rb2601`；
+/// 而策略按请求的 `rb` 查 bar（`bar_at`），不归一就会"数据在、一笔也不成交"。
+/// 归一只换标签：价格仍是换月当天的真实合约价，缺口保留，换仓由引擎按换月计划处理。
+fn normalize_continuous(inst: &str, bars: &mut [Bar]) {
+    let Ok(id) = inst.parse::<InstrumentId>() else {
+        return;
+    };
+    if !id.is_continuous() {
+        return;
+    }
+    for bar in bars.iter_mut() {
+        if bar.instrument != id {
+            bar.instrument = id.clone();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -559,6 +696,8 @@ mod tests {
             initial_balance: None,
             slippage_ticks: None,
             max_fill_participation: Some(0.1),
+            leg_delay_bars: None,
+            leg_delay_slip_ticks: None,
             margin_discount: None,
             params: HashMap::new(),
             tick: None,
@@ -656,6 +795,8 @@ mod tests {
             initial_balance: None,
             slippage_ticks: None,
             max_fill_participation: None,
+            leg_delay_bars: None,
+            leg_delay_slip_ticks: None,
             margin_discount: None,
             params: HashMap::new(),
             tick: Some(true),
@@ -692,6 +833,7 @@ mod tests {
                 base: req.clone(),
                 grid,
                 split: None,
+                folds: None,
                 mode: Some("random".into()),
                 samples: Some(4),
                 seed: Some(42),

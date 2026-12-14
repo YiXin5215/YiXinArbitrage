@@ -18,6 +18,13 @@ pub struct PendingOrder {
     /// 移动止损已跟踪的市场极值（多头记最高价、空头记最低价）；
     /// 非 trailing 单为空。由撮合循环在判定触发前维护。
     pub trail_extreme: Option<Price>,
+    /// 仍需跳过的撮合次数（双腿时序偏差：后腿比先腿晚成交）。
+    ///
+    /// 单位是「撮合机会」：bar 回测为 bar 数，tick 回测为 tick 数。
+    /// 0 表示下一次撮合就参与，与旧行为一致。
+    pub skip_bars: u32,
+    /// 该腿额外滑点（tick），叠加在全局滑点之上；0 表示不叠加。
+    pub extra_slip_ticks: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,6 +403,8 @@ mod tests {
             trail_extreme: None,
             created_at: created,
             created_trading_day: created.date(),
+            skip_bars: 0,
+            extra_slip_ticks: 0,
         }
     }
 
@@ -485,8 +494,8 @@ mod tests {
 
     #[test]
     fn instrument_id_type_is_used() {
-        let id: InstrumentId = "SHFE.rb".parse().unwrap();
-        assert_eq!(id.to_string(), "rb");
+        let id: InstrumentId = "rb2612".parse().unwrap();
+        assert_eq!(id.to_string(), "SHFE.rb2612");
     }
 
     fn pending(req: OrderRequest) -> PendingOrder {
@@ -496,6 +505,8 @@ mod tests {
             created_at: dt(0),
             created_trading_day: dt(0).date(),
             trail_extreme: None,
+            skip_bars: 0,
+            extra_slip_ticks: 0,
         }
     }
 

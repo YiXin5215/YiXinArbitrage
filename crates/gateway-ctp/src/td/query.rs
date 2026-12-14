@@ -149,7 +149,7 @@ pub(super) unsafe fn query_trades(client: *mut CtpTradeClient, ctx: &TdCtx) -> b
 /* ------------------------------ 查询应答 ------------------------------ */
 
 pub(super) unsafe extern "C" fn on_account(
-    client: *mut CtpTradeClient,
+    _client: *mut CtpTradeClient,
     ud: *mut std::ffi::c_void,
     raw: *const CtpTradeAccount,
     is_last: i32,
@@ -316,8 +316,10 @@ pub(super) unsafe extern "C" fn on_instrument(
     if !instrument.is_empty() && raw.volume_multiple > 0 {
         let exchange = unsafe { ffi_td::fixed_cstr(&raw.exchange_id) };
         let mut st = lock(&ctx.state);
-        st.multipliers
-            .insert(instrument.clone(), raw.volume_multiple as i64);
+        st.multipliers.insert(
+            InstrumentId::new(exchange.as_str(), instrument.as_str()),
+            raw.volume_multiple as i64,
+        );
         let is_option = raw.product_class == b'2' as i8;
         let is_futures = raw.product_class == b'1' as i8 || raw.product_class == 0;
         // 期权元数据：标的、看涨看跌、行权价、到期日；已停止交易的合约不入表。
@@ -344,7 +346,6 @@ pub(super) unsafe extern "C" fn on_instrument(
         if raw.price_tick > 0.0 && keep {
             st.instruments.push(TdInstrument {
                 instrument: id,
-                exchange,
                 tick_size: raw.price_tick,
                 multiplier: raw.volume_multiple as i64,
                 option,
@@ -374,7 +375,7 @@ fn parse_ctp_date(text: &str) -> Option<NaiveDate> {
 /// 把 CTP 的持仓回报合并成领域持仓（今昨仓、多空分别累加）。
 fn merge_positions(
     raws: &[CtpTradePosition],
-    multipliers: &std::collections::HashMap<String, i64>,
+    multipliers: &std::collections::HashMap<InstrumentId, i64>,
     specs: &dyn SpecSource,
 ) -> Vec<Position> {
     struct Acc {
@@ -384,13 +385,15 @@ fn merge_positions(
         margin: f64,
         pnl: f64,
     }
-    let mut map: std::collections::HashMap<(String, Side), Acc> = std::collections::HashMap::new();
+    let mut map: std::collections::HashMap<(InstrumentId, Side), Acc> =
+        std::collections::HashMap::new();
     for raw in raws {
-        let instrument = unsafe { ffi_td::fixed_cstr(&raw.instrument_id) };
-        if instrument.is_empty() {
+        let symbol = unsafe { ffi_td::fixed_cstr(&raw.instrument_id) };
+        if symbol.is_empty() {
             continue;
         }
         let exchange = unsafe { ffi_td::fixed_cstr(&raw.exchange_id) };
+        let instrument = InstrumentId::new(exchange.as_str(), symbol.as_str());
         let side = match raw.posi_direction as u8 {
             b'2' => Side::Long,
             b'3' => Side::Short,
@@ -403,15 +406,13 @@ fn merge_positions(
                 }
             }
         };
-        let acc = map
-            .entry((format!("{exchange}.{instrument}"), side))
-            .or_insert(Acc {
-                today: 0,
-                yesterday: 0,
-                cost: 0.0,
-                margin: 0.0,
-                pnl: 0.0,
-            });
+        let acc = map.entry((instrument, side)).or_insert(Acc {
+            today: 0,
+            yesterday: 0,
+            cost: 0.0,
+            margin: 0.0,
+            pnl: 0.0,
+        });
         let pos = (raw.position as i64).abs();
         let today = (raw.today_position as i64).abs();
         acc.today += today;
@@ -423,19 +424,15 @@ fn merge_positions(
 
     let mut out: Vec<Position> = map
         .into_iter()
-        .map(|((composite, side), acc)| {
+        .map(|((instrument, side), acc)| {
             let qty = acc.today + acc.yesterday;
-            let (exchange, symbol) = composite
-                .split_once('.')
-                .unwrap_or(("", composite.as_str()));
-            let instrument = InstrumentId::new(exchange, symbol);
-            // 乘数缓存以裸合约代码为键（与 `on_instrument` 写入一致）。
+            // 乘数缓存以「交易所.合约」标识为键（与 `on_instrument` 写入一致）。
             // 合约表查询未完成（超时/被柜台拒绝）时缓存为空，此时回退本地
             // 合约规格；否则均价会按错误乘数折算，进而把保证金放大到离谱
             // 的规模（如 sc 乘数 1000 被当成 10，保证金 ×100），可用资金
             // 变负后风控持续拒单，算法单恢复后立刻再次挂起。
             let multiplier = multipliers
-                .get(symbol)
+                .get(&instrument)
                 .copied()
                 .or_else(|| specs.spec(&instrument).map(|s| s.multiplier))
                 .unwrap_or(10)

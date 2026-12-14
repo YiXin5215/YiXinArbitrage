@@ -5,6 +5,7 @@
 
 pub mod close;
 pub mod compliance;
+pub mod inline;
 pub mod instance_store;
 pub mod journal;
 pub mod order_journal;
@@ -17,13 +18,15 @@ pub mod trading;
 
 pub use close::close_legs;
 pub use compliance::{ComplianceEntry, ComplianceJournal, ComplianceKind};
+pub use inline::compile as compile_inline;
 pub use instance_store::{load_instance_specs, save_instance_specs};
 pub use journal::TradeJournal;
 pub use order_journal::{JournalArchive, OrderEvent, OrderJournal, journal_index};
 pub use position_store::{PositionStore, StoredPositionSnapshot};
 pub use reconcile::{DiffKind, OrderDiff, PositionDiff, ReconcileReport, reconcile};
 pub use services::{
-    BacktestService, OptimizationService, ReplayPlan, ReplayService, StrategyService, metrics_of,
+    BacktestService, OptimizationService, OptimizeControl, ReplayPlan, ReplayService,
+    StrategyService, metrics_of,
 };
 pub use session::{SessionEvents, SessionSlot, spawn_replay, stop_and_wait};
 pub use strategy_factory::StrategyTradingModule;

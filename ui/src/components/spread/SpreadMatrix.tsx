@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { num } from "../../format";
+import { useInstrumentNames } from "../../instrumentNames";
 import type { SpreadCombo } from "../../spreadBook";
 import { comboRiskOf, type ComboLedger } from "../../spreadLedger";
 import { priceSpread } from "../../spreadParams";
@@ -66,6 +67,7 @@ export function SpreadMatrix({
   onFlatten: (combo: SpreadCombo) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "absz", desc: true });
+  const { labelOf } = useInstrumentNames();
 
   const lastOf = (id: string) => ticks[id]?.last ?? 0;
 
@@ -147,7 +149,22 @@ export function SpreadMatrix({
   const clickSort = (key: SortKey) =>
     setSort((cur) => ({ key, desc: cur.key === key ? !cur.desc : true }));
 
-  const arrow = (key: SortKey) => (sort.key === key ? (sort.desc ? " ↓" : " ↑") : "");
+  const arrow = (key: SortKey) => (sort.key === key ? (sort.desc ? "↓" : "↑") : "");
+
+  /** 可排序表头：用真实按钮承载点击与键盘，并把排序状态暴露给读屏。 */
+  const sortHead = (key: SortKey, label: string, className = "") => (
+    <th
+      className={className}
+      aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}
+    >
+      <button type="button" className="th-sort" onClick={() => clickSort(key)}>
+        {label}
+        <span className="th-sort-arrow" aria-hidden="true">
+          {arrow(key)}
+        </span>
+      </button>
+    </th>
+  );
 
   // 账户按产品聚合敞口（跨组合合并同名品种）。
   const exposure: ProductExposure[] = useMemo(
@@ -163,15 +180,15 @@ export function SpreadMatrix({
         <table>
           <thead>
             <tr>
-              <th onClick={() => clickSort("name")}>组合{arrow("name")}</th>
+              {sortHead("name", "组合")}
               <th>持仓</th>
-              <th onClick={() => clickSort("spread")}>价差{arrow("spread")}</th>
-              <th onClick={() => clickSort("z")}>z{arrow("z")}</th>
-              <th>β</th>
-              <th>可成交 买/卖</th>
-              <th onClick={() => clickSort("pnl")}>浮盈{arrow("pnl")}</th>
-              <th onClick={() => clickSort("margin")}>保证金{arrow("margin")}</th>
-              <th onClick={() => clickSort("absz")}>信号{arrow("absz")}</th>
+              {sortHead("spread", "价差", "num")}
+              {sortHead("z", "z", "num")}
+              <th className="num">β</th>
+              <th className="num">可成交 买/卖</th>
+              {sortHead("pnl", "浮盈", "num")}
+              {sortHead("margin", "保证金", "num")}
+              {sortHead("absz", "信号")}
               <th>操作</th>
             </tr>
           </thead>
@@ -199,33 +216,40 @@ export function SpreadMatrix({
                 return (
                   <tr
                     key={c.id}
-                    className={r.killAlert ? "down" : c.id === activeId ? "active-row" : ""}
+                    className={r.killAlert ? "alert-row" : c.id === activeId ? "active-row" : ""}
                     onClick={() => onSelect(c.id)}
-                    style={{ cursor: "pointer" }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelect(c.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    aria-current={c.id === activeId ? "true" : undefined}
                   >
                     <td className="mono">
                       {c.name}
-                      {r.killAlert && <strong className="down"> 熔断!</strong>}
+                      {r.killAlert && <strong className="status-bad"> 熔断!</strong>}
                     </td>
                     <td>
                       {r.direction === null
                         ? "-"
                         : `${r.direction ? "多A/空B" : "空A/多B"} ${r.qtyA ? `${r.qtyA > 0 ? "+" : ""}${r.qtyA}` : "0"}/${r.qtyB ? `${r.qtyB > 0 ? "+" : ""}${r.qtyB}` : "0"}`}
                     </td>
-                    <td className="mono">{r.spread === null ? "-" : num(r.spread, 2)}</td>
-                    <td className={`mono ${r.z === null ? "" : Math.abs(r.z) >= entryZ ? "down" : ""}`}>
+                    <td className="mono num">{r.spread === null ? "-" : num(r.spread, 2)}</td>
+                    <td className={`mono num ${r.z === null ? "" : Math.abs(r.z) >= entryZ ? "status-warn" : ""}`}>
                       {r.z === null ? "-" : num(r.z, 2)}
                     </td>
-                    <td className="mono">{num(r.beta, 3)}</td>
-                    <td className="mono small">
+                    <td className="mono num">{num(r.beta, 3)}</td>
+                    <td className="mono small num">
                       {r.execLong === null ? "-" : num(r.execLong, 2)}
                       {" / "}
                       {r.execShort === null ? "-" : num(r.execShort, 2)}
                     </td>
-                    <td className={TONE(r.pnl)}>
+                    <td className={`mono num ${TONE(r.pnl)}`}>
                       {r.pnl === null ? "-" : `${num(r.pnl, 0)} 元`}
                     </td>
-                    <td className="mono">
+                    <td className="mono num">
                       {r.margin === null ? "-" : `${num(r.margin, 0)} 元`}
                     </td>
                     <td className="small">{signal}</td>
@@ -257,20 +281,20 @@ export function SpreadMatrix({
             <thead>
               <tr>
                 <th>产品敞口</th>
-                <th>净手数</th>
-                <th>名义市值</th>
-                <th>保证金占用</th>
+                <th className="num">净手数</th>
+                <th className="num">名义市值</th>
+                <th className="num">保证金占用</th>
               </tr>
             </thead>
             <tbody>
               {exposure.map((e) => (
                 <tr key={e.product}>
-                  <td className="mono">{e.product}</td>
-                  <td className={e.netQty > 0 ? "up" : e.netQty < 0 ? "down" : "muted"}>
+                  <td className="mono">{labelOf(e.product)}</td>
+                  <td className={`num ${e.netQty > 0 ? "up" : e.netQty < 0 ? "down" : "muted"}`}>
                     {e.netQty > 0 ? `+${e.netQty}` : e.netQty}
                   </td>
-                  <td className="mono">{num(e.notional, 0)} 元</td>
-                  <td className="mono">{num(e.margin, 0)} 元</td>
+                  <td className="mono num">{num(e.notional, 0)} 元</td>
+                  <td className="mono num">{num(e.margin, 0)} 元</td>
                 </tr>
               ))}
             </tbody>

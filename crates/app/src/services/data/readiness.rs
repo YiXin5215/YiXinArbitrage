@@ -27,43 +27,53 @@ impl DataService {
             }
         }
         let id = parse_instrument(instrument)?;
+        let name = self.instrument_name(&id);
         let period = period.trim();
         let source_period = source_period_of(period)?;
         if id.is_continuous() {
             let dir = self.store().dir_for(&id, source_period);
             if !dir.exists() {
-                return self.continuous_readiness(&id, period, source_period, from, to);
+                let mut report =
+                    self.continuous_readiness(&id, &name, period, source_period, from, to)?;
+                self.apply_audit_note(&mut report, from, to);
+                return Ok(report);
             }
         }
         let index = match self.store().day_index_cached(&id, source_period) {
             Ok(index) => index,
             Err(DataError::MissingDir(_)) => {
-                return Ok(missing_readiness(&id, period, source_period, from, to));
+                let mut report = missing_readiness(&id, &name, period, source_period, from, to);
+                self.apply_audit_note(&mut report, from, to);
+                return Ok(report);
             }
             Err(e) => return Err(e.into()),
         };
-        Ok(readiness_from_index(
+        let mut report = readiness_from_index(
             &id,
+            &name,
             period,
             source_period,
             index,
             from,
             to,
             Vec::new(),
-        ))
+        );
+        self.apply_audit_note(&mut report, from, to);
+        Ok(report)
     }
 
     /// 主连就绪度：合并同品种各合约的交易日，按拼接后的覆盖区间判定。
     fn continuous_readiness(
         &self,
         id: &InstrumentId,
+        name: &str,
         period: &str,
         source_period: &str,
         from: Option<NaiveDate>,
         to: Option<NaiveDate>,
     ) -> AppResult<DatasetReadiness> {
         if source_period != "1d" {
-            let mut report = missing_readiness(id, period, source_period, from, to);
+            let mut report = missing_readiness(id, name, period, source_period, from, to);
             report.messages = vec![format!(
                 "{id} 是主力连续代码，只支持 1d/1w/1M；分钟级请直接用具体合约"
             )];
@@ -71,7 +81,7 @@ impl DataService {
         }
         let contracts = self.contract_ids(id)?;
         if contracts.is_empty() {
-            let mut report = missing_readiness(id, period, source_period, from, to);
+            let mut report = missing_readiness(id, name, period, source_period, from, to);
             report.messages = vec![format!(
                 "{id} 没有可拼接的同品种合约日线，请先导入具体合约（如 {}）",
                 self.first_contract_hint(id)
@@ -106,7 +116,7 @@ impl DataService {
         union.years.sort_unstable();
         union.years.dedup();
         if usable == 0 {
-            let mut report = missing_readiness(id, period, source_period, from, to);
+            let mut report = missing_readiness(id, name, period, source_period, from, to);
             report.messages = vec![format!("{id} 的同品种合约都没有有效日线，无法拼接主连")];
             return Ok(report);
         }
@@ -116,6 +126,7 @@ impl DataService {
         )];
         Ok(readiness_from_index(
             id,
+            name,
             period,
             source_period,
             union,
@@ -164,6 +175,7 @@ fn fmt_dt(dt: chrono::NaiveDateTime) -> String {
 /// 缺数据集 / 无法拼接时的就绪度报告。
 fn missing_readiness(
     id: &InstrumentId,
+    name: &str,
     period: &str,
     source_period: &str,
     _from: Option<NaiveDate>,
@@ -172,6 +184,7 @@ fn missing_readiness(
     DatasetReadiness {
         dataset: format!("{id}/{period}"),
         instrument: id.to_string(),
+        name: name.to_string(),
         period: period.to_string(),
         source_period: source_period.to_string(),
         exists: false,
@@ -193,6 +206,7 @@ fn missing_readiness(
 /// 由轻量索引生成就绪度：主连与具体合约共用同一口径。
 fn readiness_from_index(
     id: &InstrumentId,
+    name: &str,
     period: &str,
     source_period: &str,
     index: yixin_data::DayIndex,
@@ -258,6 +272,7 @@ fn readiness_from_index(
     DatasetReadiness {
         dataset,
         instrument: id.to_string(),
+        name: name.to_string(),
         period: period.to_string(),
         source_period: source_period.to_string(),
         exists: true,

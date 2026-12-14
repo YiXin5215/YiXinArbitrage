@@ -1,6 +1,13 @@
 //! 数据管理：数据集列举、导入、删除与统计。
 
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Emitter, State};
+use yixin_app::{BatchImportReport, CsvImportItem, DataResponse, DataTaskControl, SinaUpdate};
 
 use crate::state::{err, AppState};
 
@@ -16,6 +23,82 @@ pub(crate) struct DataChanged {
     pub revision: u64,
     /// 本次写入/删除的 K 线数量。
     pub bars: Option<usize>,
+}
+
+/// 数据后台任务的取消槽：同一时刻只保留一个任务，后启动的覆盖前者。
+static DATA_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+/// `data-progress` 事件负载：导入/巡检逐项上报，前端据此渲染进度条。
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct DataProgress {
+    /// 任务类型：`import_csv` / `import_csv_batch` / `import_history` /
+    /// `update` / `validate` / `generate`。
+    pub task: String,
+    /// 已完成项数。
+    pub done: usize,
+    /// 总项数。
+    pub total: usize,
+    /// 当前处理的数据集或文件路径。
+    pub current: String,
+    /// 已完成项中的失败数量。
+    pub failed: usize,
+}
+
+/// 创建任务控制句柄：登记取消标志，并按约 120ms 节流 emit `data-progress`。
+fn task_control(app: &AppHandle, task: &str) -> DataTaskControl {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = DATA_CANCEL.lock() {
+        *slot = Some(cancel.clone());
+    }
+    let app = app.clone();
+    let task = task.to_string();
+    let last = Mutex::new(None::<Instant>);
+    let progress = Arc::new(move |done: usize, total: usize, current: String, failed: usize| {
+        let now = Instant::now();
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        let due = last
+            .map(|t| now.duration_since(t).as_millis() >= 120)
+            .unwrap_or(true);
+        // 中间进度按 120ms 节流；最后一项（done == total）必定发送。
+        if done < total && !due {
+            return;
+        }
+        *last = Some(now);
+        let payload = DataProgress {
+            task: task.clone(),
+            done,
+            total,
+            current,
+            failed,
+        };
+        if let Err(e) = app.emit("data-progress", &payload) {
+            tracing::warn!(error = %e, "data-progress 事件广播失败");
+        }
+    });
+    DataTaskControl { cancel, progress }
+}
+
+/// 任务结束后释放取消槽（仅当槽内仍指向本任务时）。
+fn finish_task(control: &DataTaskControl) {
+    if let Ok(mut slot) = DATA_CANCEL.lock() {
+        if slot
+            .as_ref()
+            .map(|c| Arc::ptr_eq(c, &control.cancel))
+            .unwrap_or(false)
+        {
+            *slot = None;
+        }
+    }
+}
+
+/// 取消正在运行的数据后台任务：置位取消标志，任务在下一个文件/数据集前中止。
+#[tauri::command]
+pub(crate) fn cancel_data_task() {
+    if let Ok(slot) = DATA_CANCEL.lock() {
+        if let Some(flag) = slot.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// 修订号自增并广播 `data-changed`；事件失败只记日志，不影响数据操作结果。
@@ -56,11 +139,20 @@ pub(crate) fn data_revision(state: State<'_, AppState>) -> u64 {
 
 /// 数据质量体检：重复时间戳、OHLC 非法、涨跌停越界、成交量为零、缺失交易日等。
 #[tauri::command]
-pub(crate) fn validate_store_all(
+pub(crate) async fn validate_store_all(
+    app: AppHandle,
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<yixin_app::StoreQualityReport, String> {
-    state.data().validate_store_all(limit).map_err(err)
+    let service = state.data();
+    let control = task_control(&app, "validate");
+    let inner = control.clone();
+    // 巡检可能扫描整个数据库，放到阻塞线程池，避免卡住 Tauri 主线程。
+    let result = spawn_blocking(move || service.validate_store_all_with(limit, Some(&inner)))
+        .await
+        .map_err(|e| format!("巡检线程异常: {e}"))?;
+    finish_task(&control);
+    result.map_err(err)
 }
 
 /// 数据集就绪度预检：与回测/套利门禁同一口径。
@@ -210,7 +302,7 @@ fn parse_opt_date(value: Option<String>, label: &str) -> Result<Option<chrono::N
 }
 
 #[tauri::command]
-pub(crate) fn generate_mock(
+pub(crate) async fn generate_mock(
     app: AppHandle,
     state: State<'_, AppState>,
     instrument: String,
@@ -226,10 +318,21 @@ pub(crate) fn generate_mock(
         ),
         None => None,
     };
-    let report = state
-        .data()
-        .generate_daily(&instrument, &period, bars, start, seed.unwrap_or(42))
-        .map_err(err)?;
+    let service = state.data();
+    let control = task_control(&app, "generate");
+    let inner = control.clone();
+    let ins = instrument.clone();
+    let per = period.clone();
+    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+        inner.check_cancel()?;
+        inner.progress(0, 1, format!("{ins}/{per}"), 0);
+        service.generate_daily(&ins, &per, bars, start, seed.unwrap_or(42))
+    })
+    .await
+    .map_err(|e| format!("生成线程异常: {e}"))?;
+    finish_task(&control);
+    let report = result.map_err(err)?;
+    control.progress(1, 1, report.dataset.clone(), 0);
     broadcast(
         &app,
         &state,
@@ -241,17 +344,24 @@ pub(crate) fn generate_mock(
 }
 
 #[tauri::command]
-pub(crate) fn import_csv(
+pub(crate) async fn import_csv(
     app: AppHandle,
     state: State<'_, AppState>,
     instrument: String,
     period: String,
     path: String,
 ) -> Result<yixin_app::DataResponse, String> {
-    let report = state
-        .data()
-        .import_csv(&instrument, &period, std::path::Path::new(&path))
-        .map_err(err)?;
+    let service = state.data();
+    let control = task_control(&app, "import_csv");
+    let inner = control.clone();
+    // CSV 解析与落盘是 CPU/IO 密集操作，放到阻塞线程池执行。
+    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+        service.import_csv_with(&instrument, &period, Path::new(&path), Some(&inner))
+    })
+    .await
+    .map_err(|e| format!("导入线程异常: {e}"))?;
+    finish_task(&control);
+    let report = result.map_err(err)?;
     broadcast(
         &app,
         &state,
@@ -262,8 +372,34 @@ pub(crate) fn import_csv(
     Ok(report)
 }
 
+/// 批量导入 CSV：每个文件可来自不同数据集，跨数据集并行、同数据集串行。
+///
+/// 单个文件失败只记录在返回明细里，不中断其余文件；返回汇总报告。
 #[tauri::command]
-pub(crate) fn import_history(
+pub(crate) async fn import_csv_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<CsvImportItem>,
+) -> Result<BatchImportReport, String> {
+    if items.is_empty() {
+        return Err("没有选择要导入的 CSV 文件".into());
+    }
+    let service = state.data();
+    let control = task_control(&app, "import_csv_batch");
+    let inner = control.clone();
+    let result = spawn_blocking(move || service.import_csv_batch(items, Some(&inner)))
+        .await
+        .map_err(|e| format!("批量导入线程异常: {e}"))?;
+    finish_task(&control);
+    // 有成功文件才广播数据变更，避免失败请求触发无意义刷新。
+    if result.succeeded > 0 {
+        broadcast(&app, &state, "import_csv_batch", None, Some(result.bars));
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) async fn import_history(
     app: AppHandle,
     state: State<'_, AppState>,
     instrument: String,
@@ -282,10 +418,16 @@ pub(crate) fn import_history(
     };
     let start = parse_date(&start)?;
     let end = parse_date(&end)?;
-    let report = state
-        .data()
-        .import_history(&instrument, &period, &source, start, end)
-        .map_err(err)?;
+    let service = state.data();
+    let control = task_control(&app, "import_history");
+    let inner = control.clone();
+    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+        service.import_history_with(&instrument, &period, &source, start, end, Some(&inner))
+    })
+    .await
+    .map_err(|e| format!("在线导入线程异常: {e}"))?;
+    finish_task(&control);
+    let report = result.map_err(err)?;
     broadcast(
         &app,
         &state,
@@ -297,16 +439,28 @@ pub(crate) fn import_history(
 }
 
 #[tauri::command]
-pub(crate) fn update_from_sina(
+pub(crate) async fn update_from_sina(
     app: AppHandle,
     state: State<'_, AppState>,
     instrument: String,
     period: String,
 ) -> Result<yixin_app::SinaUpdate, String> {
-    let report = state
-        .data()
-        .update_from_sina(&instrument, &period)
-        .map_err(err)?;
+    let service = state.data();
+    let control = task_control(&app, "update");
+    let inner = control.clone();
+    let ins = instrument.clone();
+    let per = period.clone();
+    let result = spawn_blocking(move || -> yixin_app::AppResult<SinaUpdate> {
+        inner.check_cancel()?;
+        inner.progress(0, 1, format!("{ins}/{per}"), 0);
+        let report = service.update_from_sina(&ins, &per)?;
+        inner.progress(1, 1, format!("{ins}/{per}"), 0);
+        Ok(report)
+    })
+    .await
+    .map_err(|e| format!("更新线程异常: {e}"))?;
+    finish_task(&control);
+    let report = result.map_err(err)?;
     broadcast(
         &app,
         &state,

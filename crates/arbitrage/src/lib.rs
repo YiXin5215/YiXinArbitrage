@@ -4,6 +4,7 @@
 //! 参数校验与展示工具），不反向依赖引擎或应用层，便于作为可注册模块独立演进。
 
 pub mod pair;
+pub mod scan;
 pub mod spread;
 pub mod spread_ols;
 
@@ -12,5 +13,6 @@ pub use pair::{
     PairRiskCheck, PairStats, PriceSpace, align_points, aligned_pairs, apply_risk, close_pair,
     legs_in_sync, ols_beta, open_pair, pair_action, pair_stats, pair_stats_with_beta,
 };
+pub use scan::{PairCandidate, scan_pairs};
 pub use spread::{SpreadFixedParams, SpreadFixedStrategy, SpreadParams, SpreadStrategy};
 pub use spread_ols::{SpreadOlsParams, SpreadOlsStrategy};

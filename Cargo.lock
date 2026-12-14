@@ -2040,8 +2040,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
- "thiserror",
- "tracing",
  "yixin-core",
  "yixin-strategy",
 ]
@@ -2057,8 +2055,11 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "yixin-app",
+ "yixin-arbitrage",
+ "yixin-core",
  "yixin-data",
  "yixin-engine",
+ "yixin-mod-arbitrage",
  "yixin-mod-strategy-trading",
 ]
 
@@ -2068,6 +2069,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
  "ts-rs",
@@ -2146,7 +2148,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "thiserror",
  "tracing",
  "ts-rs",
  "yixin-app",
@@ -2165,7 +2166,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
- "thiserror",
  "tracing",
  "ts-rs",
  "yixin-core",
@@ -2178,7 +2178,6 @@ dependencies = [
  "chrono",
  "rhai",
  "serde",
- "tempfile",
  "thiserror",
  "tracing",
  "yixin-core",

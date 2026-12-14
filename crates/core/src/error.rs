@@ -6,7 +6,7 @@ pub type Result<T, E = CoreError> = std::result::Result<T, E>;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CoreError {
-    #[error("无法解析合约代码: {0}（期望形如 rb2601 或 MA605）")]
+    #[error("无法解析合约代码: {0}（期望形如 SHFE.rb2601，裸代码 rb2601 亦可）")]
     InvalidInstrument(String),
 
     #[error("无法解析交易时段: {0}（期望形如 21:00-23:00）")]

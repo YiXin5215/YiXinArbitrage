@@ -34,6 +34,8 @@ pub enum AlertCode {
     OrderCountWarning,
     /// 当日撤单笔数达到预警线。
     CancelCountWarning,
+    /// 当日「报单 + 撤单」合计笔数达到预警线。
+    TotalCountWarning,
     /// 窗口内出现完全相同的报单/撤单指令（重复报单监测）。
     DuplicateOrderWarning,
     /// 单板块保证金占比过高（风险未分散）。
@@ -92,7 +94,7 @@ impl Default for MonitorLimits {
 
 /// 组合预算组：一组实例共享名义敞口/保证金预算。
 ///
-/// 成员合约以产品级前缀匹配（`SHFE.rb` 命中 `rb2601`），空列表表示由实例
+/// 成员合约按统一标识的前缀匹配（`SHFE.rb` 命中 `SHFE.rb2601`），空列表表示由实例
 /// 自行登记（引擎侧未提供成员时不参与组级评估）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default)]

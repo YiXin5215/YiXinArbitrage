@@ -127,6 +127,28 @@ export function useMarketFeed({
   useEffect(() => saveList(HIDDEN_KEY, hidden), [hidden]);
   useEffect(() => saveSelection(selected), [selected]);
 
+  // 旧版本在本地存储里存的是裸合约代码（`rb2601`）；统一标识后一次性改写成规范
+  // 形态（`SHFE.rb2601`），否则会和行情返回的规范标识并存，自选里出现重复行。
+  const migratedRef = useRef(false);
+  useEffect(() => {
+    if (migratedRef.current) return;
+    migratedRef.current = true;
+    const normalize = (list: string[]) =>
+      Promise.all(list.map((v) => api.normalizeInstrument(v).catch(() => v))).then((fixed) => [
+        ...new Set(fixed),
+      ]);
+    void Promise.all([normalize(custom), normalize(hidden)]).then(([c, h]) => {
+      setCustom(c);
+      setHidden(h);
+    });
+    if (selected) {
+      void api
+        .normalizeInstrument(selected.instrument)
+        .then((instrument) => setSelected((prev) => (prev ? { ...prev, instrument } : prev)))
+        .catch(() => undefined);
+    }
+  }, []);
+
   const allSpecs = useMemo(
     () => (extraSpecs.length ? [...instruments, ...extraSpecs] : instruments),
     [instruments, extraSpecs],
@@ -479,19 +501,39 @@ export function useMarketFeed({
   }, [account, custom]);
 
   // CTP 行情推送：更新盘口、成交明细，并把最新价写回最后一根 K 线。
+  // 高频 tick 每秒可达数十条，逐条 setState 会让整页反复重渲染；
+  // 这里按帧合并——同一帧内同一合约只保留最后一条，整帧只刷新一次。
   useEffect(() => {
-    const unTick = onMdTick((t) => {
-      tickRef.current.set(t.instrument, t);
-      setLatestTicks((prev) => ({ ...prev, [t.instrument]: t }));
+    const pending = new Map<string, MdTick>();
+    let pendingTape: MdTick[] = [];
+    let frame: number | null = null;
+
+    const flush = () => {
+      frame = null;
+      if (pending.size === 0 && pendingTape.length === 0) return;
+      const batch = pending;
+      const tapeBatch = pendingTape;
+      pending.clear();
+      pendingTape = [];
+
+      // 各合约最近一条行情：套利页等按腿取价。
+      setLatestTicks((prev) => {
+        let next = prev;
+        for (const [inst, t] of batch) {
+          if (next[inst] === t) continue;
+          if (next === prev) next = { ...prev };
+          next[inst] = t;
+        }
+        return next;
+      });
+
+      // 概览报价：同一合约在概览里有多条周期报价（1m/5m/…/1d），自选表读的是 1d 那条，
+      // 因此要更新该合约的全部周期条目；值未变的条目保持原对象，整组无变化时返回原数组。
       setQuotes((prev) => {
-        // 同一合约在概览里有多条周期报价（1m/5m/…/1d），自选表读的是 1d 那条，
-        // 因此 tick 必须更新该合约的全部周期条目，只改第一条会让自选价格停住不动。
-        // 引用稳定：值未变的条目保持原对象，整组无变化时返回原数组，避免全表重渲染。
-        let found = false;
         let changed = false;
         const next = prev.map((q) => {
-          if (q.instrument !== t.instrument) return q;
-          found = true;
+          const t = batch.get(q.instrument);
+          if (!t) return q;
           if (
             q.last === t.last &&
             q.change_pct === t.change_pct &&
@@ -509,33 +551,55 @@ export function useMarketFeed({
             open_interest: t.open_interest,
           };
         });
-        if (!found) {
-          return [
-            ...prev,
-            {
-              instrument: t.instrument,
-              period: "1d",
-              last: t.last,
-              change_pct: t.change_pct,
-              volume: t.volume,
-              open_interest: t.open_interest,
-            },
-          ];
+        // 概览里还没有的合约补一条 1d 报价，避免自选表看不到新订阅的价格。
+        const known = new Set(prev.map((q) => q.instrument));
+        const appended: MarketQuote[] = [];
+        for (const [inst, t] of batch) {
+          if (known.has(inst)) continue;
+          appended.push({
+            instrument: inst,
+            period: "1d",
+            last: t.last,
+            change_pct: t.change_pct,
+            volume: t.volume,
+            open_interest: t.open_interest,
+          });
         }
+        if (appended.length) return [...next, ...appended];
         return changed ? next : prev;
       });
-      if (t.instrument !== selectedRef.current) return;
-      setDepth(t);
-      setTicks((prev) => {
-        const before = prev[0]?.price;
-        const dir = before === undefined || before === t.last ? 0 : t.last > before ? 1 : -1;
-        return [{ dt: t.dt, price: t.last, volume: t.volume, dir }, ...prev].slice(0, 50);
-      });
-      setView((v) =>
-        v && v.instrument !== t.instrument
-          ? v
-          : applyTick(v, t, tickSizeOf(t.instrument) ?? v?.tick_size ?? 0),
-      );
+
+      const sel = selectedRef.current;
+      if (!sel) return;
+      const latest = batch.get(sel);
+      if (latest) {
+        setDepth(latest);
+        setView((v) =>
+          v && v.instrument !== sel
+            ? v
+            : applyTick(v, latest, tickSizeOf(sel) ?? v?.tick_size ?? 0),
+        );
+      }
+      if (tapeBatch.length) {
+        setTicks((prev) => {
+          let next = prev;
+          let head = prev[0]?.price;
+          for (const t of tapeBatch) {
+            const dir = head === undefined || head === t.last ? 0 : t.last > head ? 1 : -1;
+            next = [{ dt: t.dt, price: t.last, volume: t.volume, dir }, ...next].slice(0, 50);
+            head = t.last;
+          }
+          return next;
+        });
+      }
+    };
+
+    const unTick = onMdTick((t) => {
+      // tickRef 立即写入：重新拉历史时用它覆盖磁盘旧价，不必等下一帧。
+      tickRef.current.set(t.instrument, t);
+      pending.set(t.instrument, t);
+      if (t.instrument === selectedRef.current) pendingTape.push(t);
+      if (frame === null) frame = window.requestAnimationFrame(flush);
     });
     const unStatus = onMdStatus((status) => {
       // 网关被别处停掉（停止推送/切换行情源）后清空订阅记录，下次交互能自愈重订。
@@ -573,6 +637,7 @@ export function useMarketFeed({
       });
     });
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       void unTick.then((off) => off());
       void unStatus.then((off) => off());
       void unBar.then((off) => off());

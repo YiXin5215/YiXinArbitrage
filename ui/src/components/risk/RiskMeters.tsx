@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { money, num, pct } from "../../format";
+import { useInstrumentNames } from "../../instrumentNames";
 import type {
   InstrumentSpec,
   LiveSnapshot,
@@ -74,7 +75,15 @@ function RiskMeter({ meter }: { meter: Meter }) {
         <span className="risk-meter-label">{meter.label}</span>
         <span className="risk-meter-value mono">{meter.value}</span>
       </div>
-      <div className="risk-meter-track">
+      <div
+        className="risk-meter-track"
+        role="progressbar"
+        aria-label={`${meter.label}：${meter.value}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(width)}
+        aria-valuetext={meter.value}
+      >
         <span className="risk-meter-fill" style={{ width: `${width}%` }} />
         {marks.map((m) => (
           <span
@@ -107,6 +116,7 @@ export function RiskMeters({
   haltReason?: string | null;
 }) {
   const specMap = useMemo(() => new Map(instruments.map((s) => [s.id, s])), [instruments]);
+  const { labelOf } = useInstrumentNames();
 
   const meters = useMemo<Meter[]>(() => {
     const positions = ledger?.positions ?? [];
@@ -220,7 +230,7 @@ export function RiskMeters({
       },
       {
         key: "concentration",
-        label: `品种集中度${topProduct ? ` · ${topProduct}` : ""}`,
+        label: `品种集中度${topProduct ? ` · ${labelOf(topProduct)}` : ""}`,
         value: concentration === null ? "-" : pct(concentration * 100, 1),
         ratio: concentration,
         warn: maxConc > 0 ? maxConc : null,

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use yixin_core::{Money, TradingCalendar};
@@ -27,6 +29,37 @@ pub struct BacktestConfig {
     pub margin_discount: f64,
     /// 蒙特卡洛鲁棒性检验配置；`None` 表示不计算（默认关闭，避免无谓开销）。
     pub monte_carlo: Option<crate::monte_carlo::MonteCarloConfig>,
+    /// 换月移仓计划（主连回测用），空表示不换月。
+    pub rolls: Vec<RollPlan>,
+    /// 双腿时序偏差：同一批订单里的「后一腿」比前一腿晚成交的撮合次数。
+    ///
+    /// 实盘两腿不是同时成交：先发的腿立刻吃到盘口，后发的腿往往要等下一个
+    /// 价位甚至下一根 bar。回测里两腿同价同根成交，会系统性低估腿差成本，
+    /// 价差策略的收益曲线因此偏乐观。0 表示关闭（旧行为）。
+    pub leg_delay_bars: u32,
+    /// 后一腿的额外滑点（tick）：叠加在全局 `slippage_ticks` 之上，
+    /// 用来刻画「追价成交」的成本。0 表示不叠加。
+    pub leg_delay_slip_ticks: i64,
+    /// 是否采集策略运行期变量（价差/z/双腿持仓等），供报告绘图。
+    ///
+    /// 默认关闭：逐 bar 采集会有额外分配开销，只有导出报告时才需要。
+    pub collect_indicators: bool,
+}
+
+/// 一次换月移仓：在 `trading_day` 当天开盘前把持仓从旧合约搬到新合约。
+///
+/// 主连 bar 已归一到品种代码（如 `rb`），引擎无法从 bar 本身分辨新旧合约，
+/// 换月日只能由数据层给（`yixin_data::ContinuousResult::rolls`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RollPlan {
+    /// 换月发生的交易日：该日第一根 bar 之前执行移仓。
+    pub trading_day: NaiveDate,
+    /// 旧合约，如 `rb2601`（只用于日志与成交备注）。
+    pub from: String,
+    /// 新合约，如 `rb2605`。
+    pub to: String,
+    /// 换月缺口（tick），只用于日志：盈亏由真实平旧开新自然产生，不做二次调整。
+    pub gap_ticks: i64,
 }
 
 impl Default for BacktestConfig {
@@ -45,6 +78,10 @@ impl Default for BacktestConfig {
             max_fill_participation: 0.0,
             margin_discount: 0.0,
             monte_carlo: None,
+            rolls: Vec::new(),
+            leg_delay_bars: 0,
+            leg_delay_slip_ticks: 0,
+            collect_indicators: false,
         }
     }
 }
@@ -84,6 +121,17 @@ pub struct RiskRejectRecord {
     pub reason: String,
 }
 
+/// 一根 bar 上的策略运行期变量采样（报告绘图用）。
+///
+/// 只采集能解析成数值的变量（价差、z、双腿持仓等），
+/// 「状态」这类文本变量不进序列，避免报告里出现无法成图的空洞。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct IndicatorPoint {
+    pub dt: NaiveDateTime,
+    /// 变量名 → 数值；按名称有序，便于前端与报告稳定取用。
+    pub values: BTreeMap<String, f64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub processed: usize,
@@ -108,4 +156,10 @@ pub struct BacktestResult {
     /// 蒙特卡洛鲁棒性检验（未启用时为空）。
     #[serde(default)]
     pub monte_carlo: Option<crate::monte_carlo::MonteCarloStats>,
+    /// 策略运行期变量序列（仅 `collect_indicators` 打开时非空）。
+    ///
+    /// 价差策略的「价差/残差」「z」「A腿」「B腿」都在这里，
+    /// 报告用它画价差曲线、z-score 与双腿持仓图。
+    #[serde(default)]
+    pub indicators: Vec<IndicatorPoint>,
 }

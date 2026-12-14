@@ -1,4 +1,4 @@
-//! YiXinTrader 共享桌面壳：策略交易与套利交易两个独立应用共用服务层。
+//! YiXinArbitrage 套利交易桌面壳。
 //!
 //! 设计约定：
 //! - 命令一律返回 `Result<_, String>`，前端按字符串展示错误；
@@ -13,7 +13,7 @@ mod state;
 
 pub use state::{AppState, Product};
 
-/// 命令处理器：按应用壳启用的 Cargo 特性（`strategy` / `arbitrage`）装配命令。
+/// 命令处理器：按应用壳启用的 Cargo 特性（`ctp`）装配命令。
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     commands::handler()
 }
@@ -38,7 +38,7 @@ pub fn init(state: &AppState) {
     tracing::info!(
         product = product.name,
         root = %state.paths().root().display(),
-        "YiXinTrader 启动"
+        "应用启动"
     );
     tracing::info!(commands = commands::manifest().len(), "命令注册完成");
 }

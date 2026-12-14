@@ -289,8 +289,8 @@ pub(crate) fn spawn_market_data_scheduler(handle: &tauri::AppHandle) {
 pub fn init_tracing(paths: &AppPaths) {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,yixintrader=debug,yixin_app=debug"));
-    let writer = tracing_appender::rolling::daily(paths.logs_dir(), "yixintrader.log");
+        .unwrap_or_else(|_| EnvFilter::new("info,yixinarbitrage=debug,yixin_app=debug"));
+    let writer = tracing_appender::rolling::daily(paths.logs_dir(), "yixinarbitrage.log");
     let (writer, guard) = tracing_appender::non_blocking(writer);
     // 日志守卫需要活到进程结束；桌面端没有优雅退出点，直接泄漏最简单。
     Box::leak(Box::new(guard));

@@ -15,6 +15,8 @@ export const strategyApi = {
 
   runBacktest: (req: BacktestRequest) => invoke<BacktestResult>("run_backtest", { req }),
   runOptimize: (req: OptimizeRequest) => invoke<OptimizeResponse>("run_optimize", { req }),
+  /** 取消正在运行的参数优化；后端在下一个组合前中止。 */
+  cancelOptimize: () => invoke<void>("cancel_optimize"),
   exportReport: (req: BacktestRequest, path?: string | null) =>
     invoke<string>("export_report", { req, path: path && path.length > 0 ? path : null }),
 };

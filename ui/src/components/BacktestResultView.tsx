@@ -1,10 +1,12 @@
 import { money, num, pct, signed, yuan } from "../format";
+import { useInstrumentNames } from "../instrumentNames";
 import type { BacktestResult } from "../types";
 import { Card, Empty, Sparkline, Stat } from "../ui";
 
 /** 回测结果展示：绩效、权益曲线、月度收益、成交明细与风控拒单。 */
 export function BacktestResultView({ result }: { result: BacktestResult }) {
   const m = result.metrics;
+  const { labelOf } = useInstrumentNames();
 
   return (
     <>
@@ -138,7 +140,7 @@ export function BacktestResultView({ result }: { result: BacktestResult }) {
               <tbody>
                 {m.attribution.map((a) => (
                   <tr key={a.symbol}>
-                    <td className="mono">{a.symbol}</td>
+                    <td className="mono">{labelOf(a.symbol)}</td>
                     <td className={a.realized_pnl >= 0 ? "up" : "down"}>{signed(a.realized_pnl)}</td>
                     <td>{yuan(a.fees)}</td>
                     <td className={a.net >= 0 ? "up" : "down"}>{signed(a.net)}</td>
@@ -176,7 +178,7 @@ export function BacktestResultView({ result }: { result: BacktestResult }) {
                 {result.trades.slice(-40).map((t) => (
                   <tr key={t.id}>
                     <td className="mono">{t.ts}</td>
-                    <td className="mono">{t.instrument}</td>
+                    <td className="mono">{labelOf(t.instrument)}</td>
                     <td className={t.direction === "buy" ? "up" : "down"}>
                       {t.direction === "buy" ? "买" : "卖"}
                     </td>
@@ -210,7 +212,7 @@ export function BacktestResultView({ result }: { result: BacktestResult }) {
                 {result.risk_rejects.map((r, i) => (
                   <tr key={i}>
                     <td className="mono">{r.ts}</td>
-                    <td className="mono">{r.instrument}</td>
+                    <td className="mono">{labelOf(r.instrument)}</td>
                     <td>{r.reason}</td>
                   </tr>
                 ))}

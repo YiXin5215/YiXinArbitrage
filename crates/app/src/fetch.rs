@@ -429,8 +429,7 @@ pub fn eastmoney_contracts(exchange: &str) -> AppResult<Vec<ContractRow>> {
                 continue;
             }
             out.push(ContractRow {
-                exchange: exchange.to_string(),
-                code: code.to_string(),
+                instrument: InstrumentId::new(exchange, code).to_string(),
                 name: row
                     .get("f14")
                     .and_then(|x| x.as_str())
@@ -473,8 +472,7 @@ pub fn parse_eastmoney_contracts(text: &str, exchange: &str) -> AppResult<Vec<Co
             continue;
         }
         out.push(ContractRow {
-            exchange: exchange.to_string(),
-            code: code.to_string(),
+            instrument: InstrumentId::new(exchange, code).to_string(),
             name: row
                 .get("f14")
                 .and_then(|x| x.as_str())
@@ -570,9 +568,9 @@ var _q=([{"d":"2026-11-13 22:00:00","o":"3032.000","h":"3032.000","l":"3031.000"
         let json = r#"{"rc":0,"data":{"total":3,"diff":{"0":{"f12":"ad2612","f14":"铸造铝2612"},"1":{"f12":"rb2601","f14":"螺纹钢2601"},"2":{"f12":"rb2605","f14":"螺纹钢2605"}}}}"#;
         let rows = parse_eastmoney_contracts(json, "SHFE").unwrap();
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].code, "ad2612");
+        assert_eq!(rows[0].instrument, "SHFE.ad2612");
         assert_eq!(rows[0].name, "铸造铝2612");
-        assert_eq!(rows[1].exchange, "SHFE");
+        assert_eq!(rows[1].instrument, "SHFE.rb2601");
     }
 
     #[test]

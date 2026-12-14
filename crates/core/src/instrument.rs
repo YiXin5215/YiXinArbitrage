@@ -1,9 +1,12 @@
-//! 合约代码：统一使用 CTP 原生写法，如 `rb2601`、`MA605`、`IF2611`。
+//! 合约标识：全项目统一使用「交易所.合约」写法，如 `SHFE.rb2601`、`CZCE.MA605`。
 //!
-//! - 规范化形式不含交易所前缀；交易所由品种前缀推断，内部保留供下单使用；
+//! - 规范化文本形态是 `交易所.合约`，[`Display`]、序列化、落盘目录、对外 DTO、
+//!   前端字符串全部是这一种写法，跨交易所的同名代码不会混淆；
+//! - 输入保持宽松：`rb2601`（交易所由品种前缀推断）、`RB2601`、`ma2605`
+//!   都能解析，输出一律折回带交易所的规范形态；
 //! - 郑商所/中金所代码大写（郑商所 4 位年份归并为 3 位），其余交易所小写；
-//! - 为兼容旧配置与数据目录，仍接受 `SHFE.rb2601` 这种带前缀写法，但
-//!   [`Display`] 与序列化输出始终是原生代码。
+//! - 交易所相关交易规则（市价单、平今平昨）集中在这里判断，上层不再出现
+//!   交易所字符串比较。
 
 use std::fmt;
 use std::str::FromStr;
@@ -126,10 +129,13 @@ impl InstrumentId {
         }
     }
 
-    /// 解析合约代码：原生写法 `rb2601`，或带前缀的 `SHFE.rb2601`。
+    /// 解析合约标识：规范写法 `SHFE.rb2601`，或裸代码 `rb2601`（由品种推断交易所）。
     pub fn parse(s: &str) -> Result<Self> {
         s.parse()
     }
+
+    /// 交易所与合约代码的分隔符；全项目字符串形态统一用它。
+    pub const SEPARATOR: char = '.';
 
     #[inline]
     pub fn exchange(&self) -> &str {
@@ -174,8 +180,15 @@ impl InstrumentId {
 }
 
 impl fmt::Display for InstrumentId {
+    /// 规范形态：`交易所.合约`，如 `SHFE.rb2601`。
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.symbol)
+        write!(
+            f,
+            "{}{}{}",
+            self.exchange,
+            InstrumentId::SEPARATOR,
+            self.symbol
+        )
     }
 }
 
@@ -187,7 +200,8 @@ impl FromStr for InstrumentId {
         if raw.is_empty() {
             return Err(CoreError::InvalidInstrument(s.to_string()));
         }
-        if let Some((exchange, symbol)) = raw.split_once('.') {
+        // 规范形态：显式交易所前缀。裸代码仍可解析，交易所由品种前缀推断。
+        if let Some((exchange, symbol)) = raw.split_once(InstrumentId::SEPARATOR) {
             let (exchange, symbol) = (exchange.trim(), symbol.trim());
             if exchange.is_empty() || symbol.is_empty() {
                 return Err(CoreError::InvalidInstrument(s.to_string()));
@@ -265,23 +279,27 @@ mod tests {
         let id: InstrumentId = "rb2601".parse().unwrap();
         assert_eq!(id.exchange(), "SHFE");
         assert_eq!(id.symbol(), "rb2601");
-        assert_eq!(id.to_string(), "rb2601");
+        assert_eq!(id.to_string(), "SHFE.rb2601");
 
-        // 旧写法仍可解析，但输出统一为原生代码。
-        let legacy: InstrumentId = "SHFE.rb2601".parse().unwrap();
-        assert_eq!(legacy, id);
-        assert_eq!(legacy.to_string(), "rb2601");
+        // 显式写法与裸代码解析为同一个标识，输出统一为带交易所的规范形态。
+        let explicit: InstrumentId = "SHFE.rb2601".parse().unwrap();
+        assert_eq!(explicit, id);
+        assert_eq!(explicit.to_string(), "SHFE.rb2601");
+
+        // 规范形态可往返（落盘目录名、DTO 字符串都依赖这一点）。
+        let round_trip: InstrumentId = id.to_string().parse().unwrap();
+        assert_eq!(round_trip, id);
     }
 
     #[test]
     fn case_and_month_are_normalized() {
         let rb: InstrumentId = "RB2601".parse().unwrap();
-        assert_eq!(rb.to_string(), "rb2601");
+        assert_eq!(rb.to_string(), "SHFE.rb2601");
         let ma: InstrumentId = "ma2605".parse().unwrap();
         assert_eq!(ma.exchange(), "CZCE");
-        assert_eq!(ma.to_string(), "MA605");
+        assert_eq!(ma.to_string(), "CZCE.MA605");
         let if_: InstrumentId = "if2611".parse().unwrap();
-        assert_eq!(if_.to_string(), "IF2611");
+        assert_eq!(if_.to_string(), "CFFEX.IF2611");
     }
 
     #[test]
@@ -306,7 +324,7 @@ mod tests {
     fn explicit_exchange_allows_unknown_prefix() {
         let id: InstrumentId = "SHFE.xx2601".parse().unwrap();
         assert_eq!(id.exchange(), "SHFE");
-        assert_eq!(id.to_string(), "xx2601");
+        assert_eq!(id.to_string(), "SHFE.xx2601");
     }
 
     #[test]

@@ -3,6 +3,7 @@ import type {
   AccountInfo,
   AppConfig,
   AppInfo,
+  BatchImportReport,
   ClearReport,
   ContractRow,
   DataResponse,
@@ -119,6 +120,11 @@ export const baseApi = {
     }),
   importCsv: (instrument: string, period: string, path: string) =>
     invoke<DataResponse>("import_csv", { instrument, period, path }),
+  /** 批量导入 CSV：跨数据集并行、同一数据集串行，单个失败只记入明细。 */
+  importCsvBatch: (items: { instrument: string; period: string; path: string }[]) =>
+    invoke<BatchImportReport>("import_csv_batch", { items }),
+  /** 取消当前数据后台任务（导入/巡检/更新/生成）。 */
+  cancelDataTask: () => invoke<void>("cancel_data_task"),
   /** 在线导入历史行情：新浪（日线全历史/分钟近几日）与东财（分钟近期补缺）。 */
   importHistory: (
     instrument: string,

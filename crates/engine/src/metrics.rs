@@ -21,7 +21,7 @@ pub struct MonthlyReturn {
 /// 按品种的绩效归因（回测多品种组合时逐成交累计）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct InstrumentAttribution {
-    /// 品种/合约代码（`InstrumentId` 的 symbol 口径）。
+    /// 合约标识（统一形态 `交易所.合约`，如 `SHFE.rb2601`）。
     pub symbol: String,
     /// 已实现盈亏（元）。
     pub realized_pnl: f64,
@@ -296,6 +296,119 @@ impl Metrics {
     }
 }
 
+/// 把多折（walk-forward）指标聚合成一份总指标。
+///
+/// 口径说明：各折独立回测、各自从初始资金起步，因此
+/// - 收益/年化取算术平均（折间独立，连乘只适用于首尾相接且不重叠的时段）；
+/// - 夏普/索提诺/卡玛/盈利因子取算术平均（折间不可复利）；
+/// - 回撤取最差折（不能平均，否则会掩盖单折巨亏）；
+/// - 笔数/成本/交易日求和，胜率按笔数加权；
+/// - 月度序列与分品种归因不聚合（跨折拼接会失真，看单折）。
+pub fn aggregate(samples: &[Metrics]) -> Metrics {
+    let mut out = Metrics::default();
+    if samples.is_empty() {
+        return out;
+    }
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    let mean_opt = |pick: fn(&Metrics) -> Option<f64>| -> Option<f64> {
+        let xs: Vec<f64> = samples.iter().filter_map(pick).collect();
+        (!xs.is_empty()).then(|| mean(&xs))
+    };
+
+    // 收益：各折独立从初始资金起步，取算术平均（连乘只适用于首尾相接的时段，
+    // 锚定窗口的样本内是嵌套的，连乘会把同一段行情重复计入）。
+    out.total_return_pct = mean(
+        &samples
+            .iter()
+            .map(|m| m.total_return_pct)
+            .collect::<Vec<_>>(),
+    );
+    out.annualized_return_pct = mean(
+        &samples
+            .iter()
+            .map(|m| m.annualized_return_pct)
+            .collect::<Vec<_>>(),
+    );
+    out.max_drawdown_pct = samples
+        .iter()
+        .map(|m| m.max_drawdown_pct)
+        .fold(0.0f64, f64::max);
+    out.max_drawdown_amount = samples
+        .iter()
+        .map(|m| m.max_drawdown_amount)
+        .fold(0.0f64, f64::max);
+    out.max_drawdown_days = samples
+        .iter()
+        .map(|m| m.max_drawdown_days)
+        .max()
+        .unwrap_or(0);
+    out.sharpe = mean_opt(|m| m.sharpe);
+    out.sortino = mean_opt(|m| m.sortino);
+    out.calmar = mean_opt(|m| m.calmar);
+    out.profit_factor = mean_opt(|m| m.profit_factor);
+
+    out.trade_count = samples.iter().map(|m| m.trade_count).sum();
+    out.win_count = samples.iter().map(|m| m.win_count).sum();
+    out.loss_count = samples.iter().map(|m| m.loss_count).sum();
+    if out.trade_count > 0 {
+        out.win_rate_pct = out.win_count as f64 / out.trade_count as f64 * 100.0;
+    }
+    if out.win_count > 0 {
+        out.avg_win = samples
+            .iter()
+            .map(|m| m.avg_win * m.win_count as f64)
+            .sum::<f64>()
+            / out.win_count as f64;
+    }
+    if out.loss_count > 0 {
+        out.avg_loss = samples
+            .iter()
+            .map(|m| m.avg_loss * m.loss_count as f64)
+            .sum::<f64>()
+            / out.loss_count as f64;
+    }
+    out.max_single_loss = samples
+        .iter()
+        .map(|m| m.max_single_loss)
+        .fold(0.0f64, f64::min);
+    out.best_trade = samples
+        .iter()
+        .map(|m| m.best_trade)
+        .fold(f64::MIN, f64::max);
+    out.worst_trade = samples
+        .iter()
+        .map(|m| m.worst_trade)
+        .fold(f64::MAX, f64::min);
+    out.max_consecutive_wins = samples
+        .iter()
+        .map(|m| m.max_consecutive_wins)
+        .max()
+        .unwrap_or(0);
+    out.max_consecutive_losses = samples
+        .iter()
+        .map(|m| m.max_consecutive_losses)
+        .max()
+        .unwrap_or(0);
+    out.avg_trade_pnl = mean(&samples.iter().map(|m| m.avg_trade_pnl).collect::<Vec<_>>());
+    out.exposure_pct = mean(&samples.iter().map(|m| m.exposure_pct).collect::<Vec<_>>());
+    out.recovery_factor = mean_opt(|m| m.recovery_factor);
+    out.payoff_ratio = mean_opt(|m| m.payoff_ratio);
+
+    out.commission_total = samples.iter().map(|m| m.commission_total).sum();
+    out.slippage_total = samples.iter().map(|m| m.slippage_total).sum();
+    out.turnover = samples.iter().map(|m| m.turnover).sum();
+    if out.turnover > 0.0 {
+        out.fee_ratio_pct = out.commission_total / out.turnover * 100.0;
+        out.slippage_ratio_pct = out.slippage_total / out.turnover * 100.0;
+    }
+    out.trading_days = samples.iter().map(|m| m.trading_days).sum();
+    out.bars = samples.iter().map(|m| m.bars).sum();
+    out.start = samples.iter().filter_map(|m| m.start).min();
+    out.end = samples.iter().filter_map(|m| m.end).max();
+    out.final_equity = mean(&samples.iter().map(|m| m.final_equity).collect::<Vec<_>>());
+    out
+}
+
 /// 按品种聚合成交：已实现盈亏、手续费、平仓笔数与胜率。
 ///
 /// 开仓成交的 `realized_pnl` 恒为 0，这里对它同样累加手续费，
@@ -509,13 +622,21 @@ mod tests {
             Money::ZERO,
         );
         assert_eq!(m.attribution.len(), 2, "两个品种各一行");
-        let rb = m.attribution.iter().find(|a| a.symbol == "rb2601").unwrap();
+        let rb = m
+            .attribution
+            .iter()
+            .find(|a| a.symbol == "SHFE.rb2601")
+            .unwrap();
         assert_eq!(rb.realized_pnl, 200.0);
         assert_eq!(rb.fees, 12.0);
         assert_eq!(rb.trades, 1, "只数平仓笔");
         assert_eq!(rb.win_rate, 100.0);
         assert_eq!(rb.net, 188.0);
-        let au = m.attribution.iter().find(|a| a.symbol == "au2601").unwrap();
+        let au = m
+            .attribution
+            .iter()
+            .find(|a| a.symbol == "SHFE.au2601")
+            .unwrap();
         assert_eq!(au.realized_pnl, -50.0);
         assert_eq!(au.fees, 12.0);
         assert_eq!(au.win_rate, 0.0);

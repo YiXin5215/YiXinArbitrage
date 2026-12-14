@@ -20,11 +20,11 @@ impl BacktestEngine {
             .begin_bar(&bar, &self.book.positions(), self.book.account());
         self.sync_strategy_orders();
         self.strategy.on_bar(&mut self.ctx, &bar)?;
+        self.collect_indicators(bar.dt);
         self.flush_strategy_logs();
         self.apply_strategy_cancels(bar.dt);
-        for req in self.ctx.drain_orders() {
-            self.enqueue(req, bar.dt, bar.trading_day);
-        }
+        let requests = self.ctx.drain_orders();
+        self.enqueue_batch(requests, bar.dt, bar.trading_day);
         let a = self.book.account();
         self.equity.push(EquityPoint {
             dt: bar.dt,
@@ -70,6 +70,16 @@ impl BacktestEngine {
                     continue;
                 }
             }
+            // 双腿时序偏差：后腿按配置空转若干次撮合，期间不参与成交。
+            // 同 tick 产生的那次尝试只是防未来函数，不计入延迟。
+            if order.skip_bars > 0 {
+                let mut order = order;
+                if order.created_at < tick.dt {
+                    order.skip_bars -= 1;
+                }
+                keep.push(order);
+                continue;
+            }
             let mut order = order;
             Self::apply_trailing_tick(&mut order, tick.last);
             let Some(spec) = self.specs.spec(&tick.instrument) else {
@@ -93,7 +103,7 @@ impl BacktestEngine {
                 &sub,
                 tick,
                 tick_volume,
-                self.config.slippage_ticks,
+                self.config.slippage_ticks + order.extra_slip_ticks.max(0),
                 self.config.max_fill_participation,
             ) {
                 MatchOutcome::Filled { price, qty } => {
@@ -246,6 +256,16 @@ impl BacktestEngine {
                     continue;
                 }
             }
+            // 双腿时序偏差：后腿按配置空转若干次撮合，期间不参与成交。
+            // 同根 bar 产生的那次尝试只是防未来函数，不计入延迟。
+            if order.skip_bars > 0 {
+                let mut order = order;
+                if order.created_at < bar.dt {
+                    order.skip_bars -= 1;
+                }
+                keep.push(order);
+                continue;
+            }
             // 移动止损：bar 通道用 bar.high/low 的保守口径（先更新极值再判定触发）。
             let mut order = order;
             Self::apply_trailing_bar(&mut order, bar.high, bar.low);
@@ -271,7 +291,7 @@ impl BacktestEngine {
                 &sub,
                 bar,
                 &spec,
-                self.config.slippage_ticks,
+                self.config.slippage_ticks + order.extra_slip_ticks.max(0),
                 self.config.max_fill_participation,
             ) {
                 MatchOutcome::Filled { price, qty } => {
@@ -341,8 +361,10 @@ impl BacktestEngine {
                 if order.request.order_type == yixin_core::OrderType::Market
                     || order.request.order_type == yixin_core::OrderType::Stop
                 {
-                    let slip =
-                        Money(self.config.slippage_ticks * spec.cents_per_tick_per_lot() * qty);
+                    // 计成本时要把该腿的额外滑点算进去，否则腿差成本只在
+                    // 成交价上体现、汇总额里看不到。
+                    let slip_ticks = self.config.slippage_ticks + order.extra_slip_ticks.max(0);
+                    let slip = Money(slip_ticks * spec.cents_per_tick_per_lot() * qty);
                     if slip.cents() != 0 {
                         self.book.add_slippage(slip);
                     }
@@ -454,6 +476,110 @@ impl BacktestEngine {
                 }
                 Err(e) => {
                     self.reject_order(id, ts, &e.to_string());
+                }
+            }
+        }
+    }
+
+    /// 消费所有到期的换月计划：`trading_day` 不晚于当天的计划逐条执行。
+    ///
+    /// 停牌等原因跳日时可能一次消费多条，逐条平旧开新即可，不会漏换。
+    pub(super) fn apply_rolls(&mut self, bar: &Bar) {
+        while self.roll_cursor < self.rolls.len()
+            && self.rolls[self.roll_cursor].trading_day <= bar.trading_day
+        {
+            let plan = self.rolls[self.roll_cursor].clone();
+            self.roll_cursor += 1;
+            self.roll_positions(bar, &plan);
+        }
+    }
+
+    /// 换月移仓：把持有该合约的持仓按"旧合约平仓 + 新合约同向同手数开仓"重建。
+    ///
+    /// 两笔都按市价单计滑点，手续费按平仓、开仓各收一次；换月缺口不做额外结算——
+    /// 按真实价格平旧开新后，缺口自然计入盈亏，这正是主连"保留真实跳空"的意义。
+    fn roll_positions(&mut self, bar: &Bar, plan: &crate::config::RollPlan) {
+        let specs = self.specs.clone();
+        let slip = self.config.slippage_ticks;
+        for p in self.book.positions() {
+            if p.qty() <= 0 || p.instrument != bar.instrument {
+                continue;
+            }
+            let Some(spec) = specs.spec(&p.instrument) else {
+                continue;
+            };
+            // 多头移仓 = 卖出旧合约 + 买入新合约（滑点两边都吃亏），空头相反。
+            let sign = if p.side == Side::Long { 1 } else { -1 };
+            let old = self
+                .last_prices
+                .get(&p.instrument)
+                .copied()
+                .unwrap_or_else(|| Price::from_f64(p.avg_price, spec.tick_size));
+            let close_px = Price(old.0 - slip * sign);
+            let open_px = Price(bar.open.0 + slip * sign);
+            let (close_dir, open_dir) = if sign > 0 {
+                (Direction::Sell, Direction::Buy)
+            } else {
+                (Direction::Buy, Direction::Sell)
+            };
+            let qty = p.qty();
+            let message = format!("换月移仓 {}→{}", plan.from, plan.to);
+            for (direction, offset, price) in [
+                (close_dir, Offset::Close, close_px),
+                (open_dir, Offset::Open, open_px),
+            ] {
+                let id = self.next_order_id;
+                self.next_order_id += 1;
+                let order = Order {
+                    id,
+                    request: OrderRequest::market(p.instrument.clone(), direction, offset, qty),
+                    order_ref: format!("{id:06}"),
+                    order_sys_id: None,
+                    status: OrderStatus::Filled,
+                    filled_qty: qty,
+                    avg_fill_price: Some(price),
+                    created_at: bar.dt,
+                    updated_at: bar.dt,
+                    message: Some(message.clone()),
+                };
+                self.orders.insert(id, order);
+                self.trade_seq += 1;
+                let seq = self.trade_seq;
+                match self.book.apply_fill(
+                    &spec,
+                    &p.instrument,
+                    id,
+                    direction,
+                    offset,
+                    price,
+                    qty,
+                    bar.dt,
+                    bar.trading_day,
+                    seq,
+                    self.config.close_today_first,
+                ) {
+                    Ok(trade) => {
+                        let cost = Money(slip * spec.cents_per_tick_per_lot() * qty);
+                        if cost.cents() != 0 {
+                            self.book.add_slippage(cost);
+                        }
+                        self.log(
+                            "INFO",
+                            bar.dt,
+                            format!(
+                                "{message} {direction:?}{offset:?} {qty}手 @ {price}（缺口 {} tick）",
+                                plan.gap_ticks
+                            ),
+                        );
+                        self.trades.push(trade);
+                    }
+                    Err(e) => {
+                        self.log(
+                            "ERROR",
+                            bar.dt,
+                            format!("{message} {direction:?}{offset:?} 失败：{e}"),
+                        );
+                    }
                 }
             }
         }

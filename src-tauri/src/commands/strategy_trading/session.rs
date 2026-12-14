@@ -11,18 +11,10 @@ use yixin_engine::LiveSnapshot;
 use yixin_gateway_ctp::{CtpMdConfig, CtpTdConfig, MdGateway, TdSnapshot};
 use yixin_mod_strategy_trading::{PositionStore, ReconcileReport, TradingService};
 
-#[cfg(feature = "strategy")]
-use super::instances::{restore_instances, session_instruments};
 use crate::startup::flow_tag;
 use crate::state::{append_live_bar, err, AppState};
 
-/// 会话订阅清单：策略端并入已保存实例的合约，套利端只用请求自带清单。
-#[cfg(feature = "strategy")]
-fn session_codes(state: &AppState, req: &SessionRequest) -> Vec<String> {
-    session_instruments(state, req)
-}
-
-#[cfg(not(feature = "strategy"))]
+/// 会话订阅清单：套利端只用请求自带清单。
 fn session_codes(_state: &AppState, req: &SessionRequest) -> Vec<String> {
     req.all_instruments()
 }
@@ -40,6 +32,55 @@ pub(crate) struct TradingSnapshot {
 
 /// 停止会话时等待会话线程退出的上限：CTP 登出与网关释放都算在内。
 const STOP_WAIT: Duration = Duration::from_secs(8);
+
+/// 实盘 K 线合成：默认按 `(合约, 周期)` 隔离，`legacy` 开关回退到旧单实例路径。
+///
+/// 旧路径所有合约的 tick 共用一个 1m 合成器，多标的会话会把不同合约的成交
+/// 写进同一根 K 线；保留它只为线上出问题时能一键回退，不作为正常路径。
+enum LiveSynthesis {
+    PerInstrument(yixin_data::BarSet),
+    Legacy(Option<yixin_data::BarBuilder>),
+}
+
+impl LiveSynthesis {
+    /// `periods` 为需要合成的周期；`legacy` 为真时退化为单实例 1m。
+    fn new(periods: Vec<yixin_core::Timeframe>, legacy: bool) -> Self {
+        if legacy {
+            LiveSynthesis::Legacy(None)
+        } else {
+            LiveSynthesis::PerInstrument(yixin_data::BarSet::new(periods))
+        }
+    }
+
+    /// 送入一条 tick，返回本次闭合的全部 K 线（周期, K 线）。
+    fn on_tick(
+        &mut self,
+        tick: &yixin_core::Tick,
+    ) -> Vec<(yixin_core::Timeframe, yixin_core::Bar)> {
+        use yixin_core::Timeframe;
+        match self {
+            LiveSynthesis::PerInstrument(set) => set.on_tick(tick),
+            LiveSynthesis::Legacy(builder) => builder
+                .get_or_insert_with(yixin_data::BarBuilder::new)
+                .on_tick(tick)
+                .map(|bar| vec![(Timeframe::M1, bar)])
+                .unwrap_or_default(),
+        }
+    }
+
+    /// 取走未完成的 K 线（会话停止时补齐落盘）。
+    fn drain(&mut self) -> Vec<(yixin_core::Timeframe, yixin_core::Bar)> {
+        use yixin_core::Timeframe;
+        match self {
+            LiveSynthesis::PerInstrument(set) => set.drain_current(),
+            LiveSynthesis::Legacy(builder) => builder
+                .take()
+                .and_then(|mut b| b.take_current())
+                .map(|bar| vec![(Timeframe::M1, bar)])
+                .unwrap_or_default(),
+        }
+    }
+}
 
 /// 会话展示名：`实盘 CTP · simnow-第一套` / `模拟盘`。
 fn session_label(service: &TradingService) -> String {
@@ -94,6 +135,11 @@ pub(crate) fn start_paper(
     interval_ms: Option<u64>,
 ) -> Result<LiveSnapshot, String> {
     ensure_no_session(&state)?;
+    // 回放周期即引擎的驱动周期：非法取值在起会话前就拒绝，不静默回落 1m。
+    let bar_period: yixin_core::Timeframe = req
+        .period
+        .parse()
+        .map_err(|e| format!("回放周期非法: {e}"))?;
     let backtest = state.backtest();
     // 回放计划：`period == "tick"` 走 tick 回放（主合约须有已落盘 tick），
     // 其余周期走 bar 回放——主合约过数据门禁，其余订阅合约缺数据自动跳过；
@@ -115,7 +161,7 @@ pub(crate) fn start_paper(
         .iter()
         .filter_map(|c| c.parse::<yixin_core::InstrumentId>().ok())
         .collect();
-    let service = TradingService::paper(state.live_config_session(&req), state.specs())
+    let service = TradingService::paper(state.live_config_session(&req, bar_period), state.specs())
         .map_err(err)?
         .with_registry(state.registry.clone())
         .with_position_store(PositionStore::new(state.paths.positions_dir()))
@@ -126,9 +172,6 @@ pub(crate) fn start_paper(
         .with_notify(&state.config().notify, "paper")
         // 实例创建时校验合约可达性：只允许本次会话订阅清单内的合约。
         .with_subscribed(subscribed);
-    // 恢复上次会话持久化的策略实例：单条失败只告警，不阻断会话。
-    #[cfg(feature = "strategy")]
-    restore_instances(&state, &service);
     let initial = service.snapshot();
 
     install_session(&state, service)?;
@@ -166,17 +209,27 @@ pub(crate) fn start_paper(
 /// 命令返回即代表会话槽位已释放，前端可以立刻重新启动；否则会出现
 /// 「点了停止、界面显示未运行，但再启动仍报已有会话」的窗口期。
 #[tauri::command]
-pub(crate) fn stop_trading(state: State<'_, AppState>) -> Result<(), String> {
+pub(crate) async fn stop_trading(state: State<'_, AppState>) -> Result<(), String> {
+    let trading = state.trading.clone();
+    let stop = state.trading_stop.clone();
     // 先确认会话在位：空会话时什么也不做，避免把停止标志留给下一个会话。
     let running = {
-        let guard = state.trading_ref()?;
+        let guard = trading
+            .lock()
+            .map_err(|_| "交易服务状态损坏（锁中毒）".to_string())?;
         guard.is_some()
     };
     if !running {
         return Ok(());
     }
     tracing::info!("收到停止指令，等待交易会话收尾");
-    if !yixin_mod_strategy_trading::stop_and_wait(&state.trading, &state.trading_stop, STOP_WAIT) {
+    // 停止要等会话线程登出并释放网关，放到阻塞线程池执行，界面保持可交互。
+    let stopped = tauri::async_runtime::spawn_blocking(move || {
+        yixin_mod_strategy_trading::stop_and_wait(&trading, &stop, STOP_WAIT)
+    })
+    .await
+    .map_err(|e| format!("停止任务异常：{e}"))?;
+    if !stopped {
         tracing::warn!("停止交易会话超时，会话线程仍占用会话槽位");
         return Err(format!(
             "停止超时：会话仍在收尾（{} 秒），请稍后重试",
@@ -222,6 +275,30 @@ pub(crate) fn start_ctp_trading(
         .ok_or_else(|| {
             "config/app.toml 没有启用的 CTP 账户：取消注释 [[accounts]] 并填写账户".to_string()
         })?;
+
+    // 会话周期决定驱动方式：`tick` 逐笔驱动；日内分钟周期按该周期合成驱动；
+    // 日线无法由 tick 合成（日线来自日终聚合），按 1m 驱动并明确告警。
+    let requested: yixin_core::Timeframe = req
+        .period
+        .parse()
+        .map_err(|e| format!("会话周期非法: {e}"))?;
+    let drive_period = match requested {
+        yixin_core::Timeframe::Tick => None,
+        yixin_core::Timeframe::D1 => {
+            tracing::warn!("CTP 会话不支持日线驱动，本次按 1m 驱动（日线请在回放/回测中使用）");
+            Some(yixin_core::Timeframe::M1)
+        }
+        tf => Some(tf),
+    };
+    // 落盘口径固定 1m（回放基准）；驱动周期不是 1m 时额外合成一套。
+    let synth_periods: Vec<yixin_core::Timeframe> = match drive_period {
+        Some(tf) if tf != yixin_core::Timeframe::M1 => {
+            vec![yixin_core::Timeframe::M1, tf]
+        }
+        _ => vec![yixin_core::Timeframe::M1],
+    };
+    // 回滚开关：`live.bar_synthesis = "legacy"` 时退回旧的单实例合成路径。
+    let legacy_synthesis = !state.config().bar_synthesis_per_instrument();
 
     // 行情必须订阅策略用到的全部合约：只订 A 腿的话 B 腿永远没有行情，
     // 套利策略会卡在同步闸门（`legs_in_sync`）上——表现为"会话在跑但一单不下"。
@@ -278,7 +355,7 @@ pub(crate) fn start_ctp_trading(
         order_ref_file: state.paths.orders_dir().join("order_ref.json"),
     };
     let (service, events) = TradingService::ctp(
-        state.live_config_session(&req),
+        state.live_config_session(&req, drive_period.unwrap_or(yixin_core::Timeframe::M1)),
         state.specs(),
         td_config,
         acc.name.clone(),
@@ -299,9 +376,6 @@ pub(crate) fn start_ctp_trading(
     let service = service.with_subscribed(md_instruments.clone());
     // 风控告警 webhook 外发（配置关闭时为空操作）。
     let service = service.with_notify(&state.config().notify, &acc.name);
-    // 恢复上次会话持久化的策略实例（在网关启动前挂载，避免错过首个行情事件）。
-    #[cfg(feature = "strategy")]
-    restore_instances(&state, &service);
     // 先占位再启网关：占位失败时网关尚未启动，不会白起一次 CTP 登录。
     install_session(&state, service)?;
     let started = {
@@ -363,19 +437,34 @@ pub(crate) fn start_ctp_trading(
         if let Some(e) = md_error {
             let _ = app.emit("trading-error", format!("{symbol} 行情订阅失败：{e}"));
         }
-        // 交易会话收到的 tick 同样合成 1 分钟 K 线，保证策略标的的行情自动化。
-        let mut builder = yixin_data::BarBuilder::new();
+        // tick 会话不驱动 bar：若同时关闭落盘，本区间事后没有任何 bar 可回放，
+        // 必须显式告知，而不是等到回放时才发现没数据。
+        if drive_period.is_none() && !record_market_data {
+            let _ = app.emit(
+                "trading-error",
+                format!("{symbol} 为 tick 会话且已关闭行情落盘：本区间不会有 bar 数据，事后无法按 bar 回放"),
+            );
+        }
+        // 按 (合约, 周期) 各建一个合成器：多标的会话共用实例会把不同合约的
+        // tick 写进同一根 K 线；同时 1m 用于落盘、会话周期用于驱动。
+        let mut synth = LiveSynthesis::new(synth_periods, legacy_synthesis);
         let mut last_timer = std::time::Instant::now();
         // 行情断流监测：只在交易时段判定，避开收盘后的正常静默。
         const MD_STALE_SECS: u64 = 15;
         let mut last_tick_at = std::time::Instant::now();
         let mut md_stale = false;
+        // 交易快照含净值曲线、成交与告警，单帧可达数百 KB；限制最多 4Hz 推送，
+        // 有变更时标记待发，下一个时间片补齐，避免行情密集时序列化打满主线程。
+        let mut last_snap_emit = std::time::Instant::now();
+        let mut snap_pending = false;
         loop {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
             let tick = ticks.recv_timeout(Duration::from_millis(100));
             let mut snapshot = None;
+            // 锁内只记录待落盘的 K 线，写文件放到锁外，避免持锁做整文件重写。
+            let mut pending_bars: Vec<yixin_core::Bar> = Vec::new();
             {
                 // 锁中毒不退出线程：策略 panic 已由 TradingService 捕获转成错误，
                 // 万一还是中毒，恢复内部数据继续跑，事件泵不能死。
@@ -392,14 +481,16 @@ pub(crate) fn start_ctp_trading(
                             service.set_market_data_halt(None);
                             tracing::info!("行情恢复，解除断流熔断");
                         }
-                        if let Some(bar) = builder.on_tick(&t) {
-                            if record_market_data {
-                                append_live_bar(&store, &bar);
+                        // 1m 只落盘，会话周期的 bar 才驱动策略：bar 级评估全部在
+                        // `on_bar` 里做，只喂 tick 会让 bar 类策略在实盘静默不交易。
+                        for (period, bar) in synth.on_tick(&t) {
+                            if period == yixin_core::Timeframe::M1 && record_market_data {
+                                pending_bars.push(bar.clone());
                             }
-                            // 收盘 K 线必须同时驱动策略：套利策略的价差评估只在
-                            // `on_bar` 里做，只喂 tick 会让 bar 类策略在实盘静默不交易。
-                            if let Err(e) = service.feed_bar(bar) {
-                                let _ = app.emit("trading-error", e.to_string());
+                            if drive_period == Some(period) {
+                                if let Err(e) = service.feed_bar(bar) {
+                                    let _ = app.emit("trading-error", e.to_string());
+                                }
                             }
                         }
                         if let Err(e) = service.feed_tick(t) {
@@ -440,8 +531,17 @@ pub(crate) fn start_ctp_trading(
                     changed = true;
                 }
                 if changed {
-                    snapshot = Some(service.snapshot());
+                    snap_pending = true;
                 }
+                // 待发标记独立于本帧是否有新数据：即使后续几帧静默，也会在时间片到点后补发。
+                if snap_pending && last_snap_emit.elapsed() >= Duration::from_millis(250) {
+                    snapshot = Some(service.snapshot());
+                    snap_pending = false;
+                    last_snap_emit = std::time::Instant::now();
+                }
+            }
+            for bar in pending_bars.drain(..) {
+                append_live_bar(&store, &bar);
             }
             if let Some(s) = snapshot {
                 let _ = app.emit("trading-snapshot", &s);
@@ -456,10 +556,12 @@ pub(crate) fn start_ctp_trading(
             }
             *guard = None;
         }
-        // 停止时补齐当前分钟未完成的 K 线。
+        // 停止时补齐所有未完成的 K 线（只有 1m 参与落盘）。
         if record_market_data {
-            if let Some(bar) = builder.current() {
-                append_live_bar(&store, bar);
+            for (period, bar) in synth.drain() {
+                if period == yixin_core::Timeframe::M1 {
+                    append_live_bar(&store, &bar);
+                }
             }
         }
         md.stop();
@@ -471,46 +573,53 @@ pub(crate) fn start_ctp_trading(
 
 /// 本地账本与柜台账本对账：只读比对，不改单、不补单。
 #[tauri::command]
-pub(crate) fn reconcile_now(state: State<'_, AppState>) -> Result<ReconcileReport, String> {
-    let guard = state
-        .trading
-        .lock()
-        .map_err(|_| "交易状态损坏".to_string())?;
-    let service = guard
-        .as_ref()
-        .ok_or_else(|| "当前没有交易会话".to_string())?;
-    service.reconcile().map_err(err)
+pub(crate) async fn reconcile_now(state: State<'_, AppState>) -> Result<ReconcileReport, String> {
+    let trading = state.trading.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = trading.lock().map_err(|_| "交易状态损坏".to_string())?;
+        let service = guard
+            .as_ref()
+            .ok_or_else(|| "当前没有交易会话".to_string())?;
+        service.reconcile().map_err(err)
+    })
+    .await
+    .map_err(|e| format!("对账任务异常：{e}"))?
 }
 
 #[tauri::command]
-pub(crate) fn trading_snapshot(state: State<'_, AppState>) -> TradingSnapshot {
-    let guard = match state.trading.lock() {
-        Ok(g) => g,
-        Err(_) => {
-            return TradingSnapshot {
-                running: false,
-                mode: "paper".into(),
-                account_name: None,
-                live: None,
-                gateway: None,
-            }
+pub(crate) async fn trading_snapshot(
+    state: State<'_, AppState>,
+) -> Result<TradingSnapshot, String> {
+    let trading = state.trading.clone();
+    // 全量快照含净值曲线与成交流水，克隆开销大，移出命令线程执行。
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+        let guard = match trading.lock() {
+            Ok(g) => g,
+            Err(_) => return empty_snapshot(),
+        };
+        match guard.as_ref() {
+            Some(service) => TradingSnapshot {
+                running: true,
+                mode: service.mode().as_str().into(),
+                account_name: service.account_name().map(str::to_string),
+                live: Some(service.snapshot()),
+                gateway: service.gateway_snapshot(),
+            },
+            None => empty_snapshot(),
         }
-    };
-    match guard.as_ref() {
-        Some(service) => TradingSnapshot {
-            running: true,
-            mode: service.mode().as_str().into(),
-            account_name: service.account_name().map(str::to_string),
-            live: Some(service.snapshot()),
-            gateway: service.gateway_snapshot(),
-        },
-        None => TradingSnapshot {
-            running: false,
-            mode: "paper".into(),
-            account_name: None,
-            live: None,
-            gateway: None,
-        },
+    })
+    .await
+    .unwrap_or_else(|_| empty_snapshot());
+    Ok(snapshot)
+}
+
+fn empty_snapshot() -> TradingSnapshot {
+    TradingSnapshot {
+        running: false,
+        mode: "paper".into(),
+        account_name: None,
+        live: None,
+        gateway: None,
     }
 }
 

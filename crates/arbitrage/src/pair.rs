@@ -1274,7 +1274,9 @@ impl PairCore {
                 (v, None, None, v, self.b_weight, None, None)
             }
         };
-        let edge = mean.map_or(0.0, |m| (value - m).abs());
+        // 固定阈值口径没有均值可参照，回归空间就是价差本身；
+        // 若按 0 处理，`min_edge` 被成本抬高后会永远拦死开仓（fixed 模式恒不成交）。
+        let edge = mean.map_or(value.abs(), |m| (value - m).abs());
         // β 漂移：本根相对上一根的相对变化。首根没有参照，记为 None。
         // β 跳变时残差整体平移，此时的开仓信号是"结构变化"而不是"价差偏离"。
         let beta_drift = self
@@ -1976,6 +1978,7 @@ mod tests {
             instrument: b.clone(),
             direction: Direction::Buy,
             offset: Offset::Open,
+            price: None,
             qty: 1,
             filled_qty: 0,
             status: OrderStatus::Accepted,

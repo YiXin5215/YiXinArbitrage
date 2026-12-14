@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, onOptimizeProgress } from "../api";
 import {
   BacktestForm,
   defaultForm,
   toRequest,
+  validateForm,
   type BacktestFormState,
 } from "../BacktestForm";
 import { errorText, num, pct, yuan } from "../format";
+import { usePersistedState } from "../hooks/usePersistedState";
 import type { BacktestResult, InstrumentSpec, OptimizeResponse, StrategyInfo } from "../types";
-import { Card, Empty, ErrorBanner, Field, Sparkline } from "../ui";
+import { Card, Empty, ErrorBanner, Field, Sparkline, toast } from "../ui";
 
 /** 容量测试的参与率扫描点（占该 bar 成交量比例）。 */
 const CAPACITY_POINTS = [0.01, 0.02, 0.05, 0.1, 0.2];
@@ -35,7 +37,7 @@ export default function OptimizePage({
   instruments: InstrumentSpec[];
   strategies: StrategyInfo[];
 }) {
-  const [form, setForm] = useState<BacktestFormState>(() =>
+  const [form, setForm] = usePersistedState<BacktestFormState>("rt.opt.form", () =>
     defaultForm("rb", "1d", strategies),
   );
   const [axesText, setAxesText] = useState("fast=3,5,8,13\nslow=20,40,60");
@@ -44,11 +46,29 @@ export default function OptimizePage({
   const [result, setResult] = useState<OptimizeResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** 优化进度：后端按 120ms 节流推送。 */
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   // 容量测试：固定策略参数，扫描单 bar 成交量参与率。
   const [capacity, setCapacity] = useState<{ participation: number; result: BacktestResult }[]>(
     [],
   );
   const [capBusy, setCapBusy] = useState(false);
+
+  // 订阅后端优化进度；离开页面时解除监听。
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    void onOptimizeProgress((p) => {
+      if (alive) setProgress(p);
+    }).then((fn) => {
+      if (alive) off = fn;
+      else fn();
+    });
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
 
   // 切换内置策略时给出匹配的默认扫描轴，避免扫了不生效的参数。
   useEffect(() => {
@@ -64,32 +84,64 @@ export default function OptimizePage({
   const split = splitText.trim() === "" ? null : Number(splitText);
   const hasOos = !!result?.results[0]?.oos_metrics;
 
+  /** 优化前的公共校验：基础参数 + 扫描轴 + 样本内比例。 */
+  const check = (): string | null => {
+    const reason = validateForm(form);
+    if (reason) return reason;
+    if (axes.length === 0) return "请至少配置一个扫描轴，例如 fast=3,5,8";
+    if (split !== null && (!Number.isFinite(split) || split <= 0 || split >= 1)) {
+      return "样本内比例须在 0 与 1 之间（如 0.7）";
+    }
+    return null;
+  };
+
   const run = async () => {
+    const reason = check();
+    if (reason) {
+      setError(reason);
+      return;
+    }
     setBusy(true);
     setError("");
+    setProgress({ done: 0, total: combos });
     try {
-      setResult(
-        await api.runOptimize({
-          base: toRequest(form),
-          grid: { axes },
-          split,
-          mode,
-          ...(mode === "ga"
-            ? { population_size: 32, generations: 10, crossover_rate: 0.8, mutation_rate: 0.1 }
-            : {}),
-        }),
-      );
+      const r = await api.runOptimize({
+        base: toRequest(form),
+        grid: { axes },
+        split,
+        mode,
+        ...(mode === "ga"
+          ? { population_size: 32, generations: 10, crossover_rate: 0.8, mutation_rate: 0.1 }
+          : {}),
+      });
+      setResult(r);
+      toast(`扫描完成：${r.combos} 组`, "success");
     } catch (e) {
       setError(errorText(e));
       setResult(null);
     } finally {
       setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  /** 请求取消当前优化：后端在下一个参数组合前中止。 */
+  const cancelRun = async () => {
+    try {
+      await api.cancelOptimize();
+    } catch {
+      // 取消指令失败不影响正在等待的优化结果。
     }
   };
 
   const keys = result?.results[0] ? Object.keys(result.results[0].params) : [];
 
   const runCapacity = async () => {
+    const reason = validateForm(form);
+    if (reason) {
+      setError(reason);
+      return;
+    }
     setCapBusy(true);
     setError("");
     setCapacity([]);
@@ -101,6 +153,7 @@ export default function OptimizePage({
         out.push({ participation, result: r });
       }
       setCapacity(out);
+      toast("容量测试完成", "success");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -118,19 +171,63 @@ export default function OptimizePage({
             walk-forward 并用样本外表现排序。
           </p>
         </div>
-        <button
-          className="primary"
-          onClick={() => void run()}
-          disabled={busy || axes.length === 0}
-        >
-          {busy ? "扫描中…" : `扫描 ${combos} 组`}
-        </button>
+        <div className="row gap">
+          {busy && progress && (
+            <span className="muted small">
+              {progress.done}/{progress.total}
+            </span>
+          )}
+          {busy && (
+            <button className="ghost small-btn" onClick={() => void cancelRun()}>
+              取消
+            </button>
+          )}
+          <button
+            className="primary"
+            onClick={() => void run()}
+            disabled={busy || axes.length === 0}
+            aria-busy={busy}
+          >
+            {busy && <span className="btn-spinner" aria-hidden="true" />}
+            {busy ? "扫描中…" : `扫描 ${combos} 组`}
+          </button>
+        </div>
       </div>
+
+      {busy && progress && progress.total > 0 && (
+        <div
+          className="progress"
+          role="progressbar"
+          aria-label="参数优化进度"
+          aria-valuemin={0}
+          aria-valuemax={progress.total}
+          aria-valuenow={progress.done}
+        >
+          <div
+            className="progress-fill"
+            style={{ width: `${Math.min(100, Math.round((progress.done / progress.total) * 100))}%` }}
+          />
+        </div>
+      )}
 
       {error && <ErrorBanner message={error} onClose={() => setError("")} />}
 
       <div className="split">
-        <Card title="参数">
+        <Card
+          title="参数"
+          actions={
+            <button
+              className="ghost small-btn"
+              disabled={busy}
+              onClick={() => {
+                setForm(defaultForm("rb", "1d", strategies));
+                toast("已恢复默认参数");
+              }}
+            >
+              恢复默认
+            </button>
+          }
+        >
           <BacktestForm
             value={form}
             onChange={setForm}
@@ -148,6 +245,10 @@ export default function OptimizePage({
           </Field>
           <Field label="样本内比例" hint="0.05~0.95，空则全样本">
             <input
+              type="number"
+              min={0.05}
+              max={0.95}
+              step={0.05}
               value={splitText}
               placeholder="0.7"
               onChange={(e) => setSplitText(e.target.value)}
@@ -173,11 +274,22 @@ export default function OptimizePage({
           }
         >
           {!result ? (
-            <Empty text="配置扫描轴后开始优化" />
+            <Empty
+              text="配置扫描轴后开始优化"
+              action={
+                <button
+                  className="primary small-btn"
+                  onClick={() => void run()}
+                  disabled={busy || axes.length === 0}
+                >
+                  {busy ? "扫描中…" : `扫描 ${combos} 组`}
+                </button>
+              }
+            />
           ) : result.results.length === 0 ? (
             <Empty text="全部组合都失败了，请检查数据与参数" />
           ) : (
-            <div className="scroll" style={{ maxHeight: "25.6rem" }}>
+            <div className="scroll">
               <table>
                 <thead>
                   <tr>
@@ -249,7 +361,7 @@ export default function OptimizePage({
         ) : (
           <>
             <Sparkline values={capacity.map((c) => c.result.metrics.total_return_pct)} />
-            <div className="scroll" style={{ maxHeight: "25.6rem" }}>
+            <div className="scroll">
               <table>
                 <thead>
                   <tr>

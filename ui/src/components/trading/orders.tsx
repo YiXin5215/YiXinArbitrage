@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { money, num } from "../../format";
-import { Empty } from "../../ui";
+import { useInstrumentNames } from "../../instrumentNames";
+import { Empty, confirmAction } from "../../ui";
 import type { CancelScope, Order, Trade } from "../../types";
+import { useVirtualRows } from "../../hooks/useVirtualRows";
 import { ACTIVE_STATUS, STATUS_TEXT, offsetText, toneOf } from "./shared";
 
 const TYPE_TEXT: Record<string, string> = {
@@ -38,6 +40,12 @@ export function OrdersTable({
   const [editPrice, setEditPrice] = useState("");
   // 勾选集：只用于「撤选中」，提交后立即清空。
   const [picked, setPicked] = useState<number[]>([]);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  // 委托可能积累上千笔：先按单号倒序，再交给窗口化只渲染可视行。
+  const sorted = useMemo(() => [...orders].sort((a, b) => b.id - a.id), [orders]);
+  const win = useVirtualRows({ containerRef: wrapRef, rowRef, rowCount: sorted.length });
+  const { labelOf } = useInstrumentNames();
   if (orders.length === 0) return <Empty text="暂无委托" />;
   const activeIds = orders.filter((o) => ACTIVE_STATUS.has(o.status)).map((o) => o.id);
   const pickedActive = picked.filter((id) => activeIds.includes(id));
@@ -74,9 +82,14 @@ export function OrdersTable({
           <button
             className="small-btn danger"
             disabled={!canTrade || activeIds.length === 0}
-            onClick={() => {
-              if (!window.confirm("撤销全部活动委托？\n不会平持仓，也不停止开仓。")) return;
-              runBatch("all");
+            onClick={async () => {
+              const ok = await confirmAction({
+                title: "撤销全部委托",
+                message: "撤销全部活动委托？\n不会平持仓，也不停止开仓。",
+                confirmText: "全部撤销",
+                danger: true,
+              });
+              if (ok) runBatch("all");
             }}
             title="撤销全部活动委托（不停开仓，停开仓请用急停）"
           >
@@ -87,7 +100,7 @@ export function OrdersTable({
           </span>
         </div>
       )}
-      <div className="table-wrap">
+      <div className="table-wrap" ref={wrapRef}>
       <table>
         <thead>
           <tr>
@@ -118,10 +131,16 @@ export function OrdersTable({
           </tr>
         </thead>
         <tbody>
-          {[...orders]
-            .sort((a, b) => b.id - a.id)
-            .map((o) => (
-              <tr key={o.id}>
+          {win.enabled && win.topPad > 0 && (
+            <tr aria-hidden="true">
+              <td
+                colSpan={onBatchCancel ? 13 : 12}
+                style={{ height: win.topPad, padding: 0, border: 0 }}
+              />
+            </tr>
+          )}
+          {sorted.slice(win.start, win.end).map((o, i) => (
+              <tr key={o.id} ref={i === 0 ? rowRef : undefined}>
                 {onBatchCancel && (
                   <td>
                     <input
@@ -135,7 +154,7 @@ export function OrdersTable({
                 )}
                 <td>{o.id}</td>
                 <td className="mono muted">{o.created_at.slice(11)}</td>
-                <td className="mono">{o.request.instrument}</td>
+                <td className="mono">{labelOf(o.request.instrument)}</td>
                 <td className={o.request.direction === "buy" ? "up" : "down"}>
                   {o.request.direction === "buy" ? "买" : "卖"}
                 </td>
@@ -216,6 +235,14 @@ export function OrdersTable({
                 </td>
               </tr>
             ))}
+          {win.enabled && win.bottomPad > 0 && (
+            <tr aria-hidden="true">
+              <td
+                colSpan={onBatchCancel ? 13 : 12}
+                style={{ height: win.bottomPad, padding: 0, border: 0 }}
+              />
+            </tr>
+          )}
         </tbody>
       </table>
       </div>
@@ -231,9 +258,15 @@ export function FillsTable({
   fills: Trade[];
   toPrice: (instrument: string, ticks: number | null) => number | null;
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  // 成交按时间倒序展示；窗口化只渲染可视行，避免上千笔时 DOM 过重。
+  const rows = useMemo(() => [...fills].reverse(), [fills]);
+  const win = useVirtualRows({ containerRef: wrapRef, rowRef, rowCount: rows.length });
+  const { labelOf } = useInstrumentNames();
   if (fills.length === 0) return <Empty text="暂无成交" />;
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" ref={wrapRef}>
       <table>
         <thead>
           <tr>
@@ -248,10 +281,15 @@ export function FillsTable({
           </tr>
         </thead>
         <tbody>
-          {[...fills].reverse().map((t) => (
-            <tr key={t.id}>
+          {win.enabled && win.topPad > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={8} style={{ height: win.topPad, padding: 0, border: 0 }} />
+            </tr>
+          )}
+          {rows.slice(win.start, win.end).map((t, i) => (
+            <tr key={t.id} ref={i === 0 ? rowRef : undefined}>
               <td className="mono">{t.ts}</td>
-              <td className="mono">{t.instrument}</td>
+              <td className="mono">{labelOf(t.instrument)}</td>
               <td className={t.direction === "buy" ? "up" : "down"}>
                 {t.direction === "buy" ? "买" : "卖"}
               </td>
@@ -264,6 +302,11 @@ export function FillsTable({
               </td>
             </tr>
           ))}
+          {win.enabled && win.bottomPad > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={8} style={{ height: win.bottomPad, padding: 0, border: 0 }} />
+            </tr>
+          )}
         </tbody>
       </table>
     </div>

@@ -21,7 +21,8 @@ use yixin_strategy::{OrderView, Strategy, StrategyCtx};
 
 use crate::account_book::AccountBook;
 use crate::config::{
-    BacktestConfig, BacktestResult, DailyEquity, EquityPoint, LogEntry, Progress, RiskRejectRecord,
+    BacktestConfig, BacktestResult, DailyEquity, EquityPoint, IndicatorPoint, LogEntry, Progress,
+    RiskRejectRecord,
 };
 use crate::errors::{EngineError, Result};
 use crate::matcher::{self, MatchOutcome, PendingOrder};
@@ -43,6 +44,11 @@ pub struct BacktestEngine {
     last_prices: HashMap<InstrumentId, Price>,
     next_order_id: OrderId,
     trade_seq: u64,
+    /// 未消费的换月计划（按交易日升序）。
+    rolls: Vec<crate::config::RollPlan>,
+    roll_cursor: usize,
+    /// 策略运行期变量采样（`collect_indicators` 打开时逐 bar 追加）。
+    indicators: Vec<IndicatorPoint>,
 }
 
 /// tick 合成 bar 的累加器：同一合约同一时间桶内逐 tick 聚合 OHLCV。
@@ -62,6 +68,14 @@ struct BarAcc {
 }
 
 impl BacktestEngine {
+    /// 声明驱动 K 线的周期：策略内 `bars(ctx, period, n)` 据此判断能否聚合。
+    ///
+    /// 回测数据本身已按该周期落盘，取更小周期无法反推，取更大周期则现算。
+    pub fn with_bar_period(self, period: &str) -> Self {
+        self.ctx.set_bar_period(period);
+        self
+    }
+
     pub fn new(
         config: BacktestConfig,
         specs: Arc<dyn SpecSource>,
@@ -73,6 +87,9 @@ impl BacktestEngine {
         let ctx = StrategyCtx::with_specs(specs.clone());
         let mut book = AccountBook::new(initial);
         book.set_margin_discount(margin_discount);
+        // 换月计划按交易日升序消费：调用方顺序无所谓，引擎自己排。
+        let mut rolls = config.rolls.clone();
+        rolls.sort_by_key(|p| p.trading_day);
         BacktestEngine {
             config,
             specs,
@@ -89,6 +106,9 @@ impl BacktestEngine {
             last_prices: HashMap::new(),
             next_order_id: 1,
             trade_seq: 0,
+            rolls,
+            roll_cursor: 0,
+            indicators: Vec::new(),
         }
     }
 
@@ -121,9 +141,7 @@ impl BacktestEngine {
         self.strategy.on_init(&mut self.ctx)?;
         let init_orders = self.ctx.drain_orders();
         let init_ts = first_dt - chrono::Duration::seconds(1);
-        for req in init_orders {
-            self.enqueue(req, init_ts, first_day);
-        }
+        self.enqueue_batch(init_orders, init_ts, first_day);
         self.flush_strategy_logs();
 
         let total = bars.len();
@@ -155,6 +173,9 @@ impl BacktestEngine {
                     self.trades.extend(settled);
                 }
             }
+            // 换月移仓：必须早于更新最新价——平旧用上一根 bar 的收盘价，
+            // 开新用当天开盘价，两者正是真实移仓能拿到的价格。
+            self.apply_rolls(bar);
             self.last_prices.insert(bar.instrument.clone(), bar.close);
 
             self.match_pending(bar);
@@ -167,13 +188,12 @@ impl BacktestEngine {
                 .begin_bar(bar, &self.book.positions(), self.book.account());
             self.sync_strategy_orders();
             self.strategy.on_bar(&mut self.ctx, bar)?;
+            self.collect_indicators(bar.dt);
             self.flush_strategy_logs();
             self.apply_strategy_cancels(bar.dt);
 
             let requests = self.ctx.drain_orders();
-            for req in requests {
-                self.enqueue(req, bar.dt, bar.trading_day);
-            }
+            self.enqueue_batch(requests, bar.dt, bar.trading_day);
 
             let a = self.book.account();
             self.equity.push(EquityPoint {
@@ -254,6 +274,7 @@ impl BacktestEngine {
             bars_processed: bars.len(),
             confidence,
             monte_carlo,
+            indicators: self.indicators,
         })
     }
 
@@ -298,9 +319,8 @@ impl BacktestEngine {
         self.strategy.on_init(&mut self.ctx)?;
         // init 阶段的订单挂到首 tick 之前，首个 tick 即可参与撮合。
         let init_ts = first.dt - chrono::Duration::seconds(1);
-        for req in self.ctx.drain_orders() {
-            self.enqueue(req, init_ts, first.trading_day);
-        }
+        let init_orders = self.ctx.drain_orders();
+        self.enqueue_batch(init_orders, init_ts, first.trading_day);
         self.flush_strategy_logs();
 
         let mut accs: HashMap<InstrumentId, BarAcc> = HashMap::new();
@@ -392,9 +412,8 @@ impl BacktestEngine {
             self.strategy.on_tick(&mut self.ctx, tick)?;
             self.flush_strategy_logs();
             self.apply_strategy_cancels(tick.dt);
-            for req in self.ctx.drain_orders() {
-                self.enqueue(req, tick.dt, tick.trading_day);
-            }
+            let requests = self.ctx.drain_orders();
+            self.enqueue_batch(requests, tick.dt, tick.trading_day);
 
             if i % step == 0 || i + 1 == total {
                 if let Some(cb) = progress.as_deref_mut() {
@@ -473,6 +492,7 @@ impl BacktestEngine {
             bars_processed: ticks.len(),
             confidence,
             monte_carlo,
+            indicators: self.indicators,
         })
     }
 }
@@ -814,6 +834,83 @@ mod tests {
     }
 
     #[test]
+    fn roll_moves_position_to_new_contract_without_banking_the_gap() {
+        // 只开一次多单，之后完全不动：移仓必须由引擎自己完成。
+        struct BuyOnce(bool);
+        impl Strategy for BuyOnce {
+            fn name(&self) -> &str {
+                "buy_once"
+            }
+            fn on_init(&mut self, ctx: &mut StrategyCtx) -> yixin_strategy::Result<()> {
+                ctx.subscribe("SHFE.rb".parse().unwrap());
+                Ok(())
+            }
+            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+                if !self.0 {
+                    self.0 = true;
+                    let id: InstrumentId = "SHFE.rb".parse().unwrap();
+                    ctx.buy(&id, 2, yixin_core::OrderType::Market, None);
+                }
+                Ok(())
+            }
+        }
+
+        let bars = vec![
+            bar(13, 9, 1, 3000, 3005, 2995, 3000),
+            // 次日开盘 3000 成交，收盘 3005（旧合约前收，移仓的平仓价）
+            bar(13, 9, 2, 3000, 3005, 2995, 3005),
+            // 换月日：新合约开在 3100，跳空 95 点必须留成"换仓成本"而不是收益
+            bar(14, 9, 1, 3100, 3105, 3095, 3100),
+            bar(15, 9, 1, 3110, 3115, 3105, 3110),
+        ];
+        let cfg = BacktestConfig {
+            slippage_ticks: 1,
+            rolls: vec![crate::config::RollPlan {
+                trading_day: NaiveDate::from_ymd_opt(2026, 11, 14).unwrap(),
+                from: "rb2601".into(),
+                to: "rb2605".into(),
+                gap_ticks: 95,
+            }],
+            ..BacktestConfig::default()
+        };
+        let engine = BacktestEngine::new(
+            cfg,
+            Arc::new(crate::SimpleSpecs::new(vec![spec()])),
+            Box::new(BuyOnce(false)),
+        );
+        let r = engine.run(&bars, None).unwrap();
+
+        // 开仓 + 平旧 + 开新 + 收盘强平
+        assert_eq!(r.trades.len(), 4, "移仓要真实产生平旧、开新两笔成交");
+        assert_eq!(r.trades[1].offset, Offset::Close);
+        assert_eq!(
+            r.trades[1].price,
+            Price(3004),
+            "旧合约按上一根收盘价减滑点平仓"
+        );
+        assert_eq!(r.trades[2].offset, Offset::Open);
+        assert_eq!(
+            r.trades[2].price,
+            Price(3101),
+            "新合约按当日开盘价加滑点开仓"
+        );
+        assert_eq!(r.trades[2].qty, 2, "手数与方向不变");
+        assert_eq!(r.trades[3].qty, 2, "移仓后持仓仍是 2 手，收盘才强平");
+
+        // 开仓 + 移仓两笔各滑 1 tick、2 手：3 × 10 × 2 = 60 元
+        // （收盘强平沿用引擎既有口径，按最后收盘价结算，不计滑点。）
+        assert_eq!(r.metrics.slippage_total, 60.0);
+        // 逐笔盈亏：(3004-3001) + (3110-3101) = 12 tick × 10 × 2 手 = 240 元。
+        // 若把 95 点缺口当收益，账面会多出 1900 元——那正是主连回测最常见的假利润。
+        let realized: f64 = r.trades.iter().map(|t| t.realized_pnl.yuan()).sum();
+        assert!((realized - 240.0).abs() < 0.001, "实际逐笔盈亏 {realized}");
+        assert!(
+            r.logs.iter().any(|l| l.message.contains("换月移仓")),
+            "移仓必须在日志里留痕"
+        );
+    }
+
+    #[test]
     fn over_close_is_rejected_at_enqueue() {
         struct OverCloser {
             n: usize,
@@ -1139,6 +1236,129 @@ mod tests {
         assert!(r.trades.len() >= 2, "至少开平各触发一次");
         assert_eq!(legs.len(), 2, "两腿都应成交");
         assert!(r.risk_rejects.is_empty(), "合成数据不应触发风控拒单");
+    }
+
+    #[test]
+    fn leg_delay_defers_second_leg_fill() {
+        // 双腿时序偏差：同一批订单里的后一腿要晚成交，回测才不假设两腿同价同根成交。
+        struct BothLegs {
+            fired: bool,
+        }
+        impl Strategy for BothLegs {
+            fn name(&self) -> &str {
+                "both_legs"
+            }
+            fn on_init(&mut self, ctx: &mut StrategyCtx) -> yixin_strategy::Result<()> {
+                ctx.subscribe("SHFE.rb".parse().unwrap());
+                ctx.subscribe("SHFE.hc".parse().unwrap());
+                Ok(())
+            }
+            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+                if !self.fired {
+                    self.fired = true;
+                    let a: InstrumentId = "SHFE.rb".parse().unwrap();
+                    let b: InstrumentId = "SHFE.hc".parse().unwrap();
+                    ctx.buy(&a, 1, yixin_core::OrderType::Market, None);
+                    ctx.buy(&b, 1, yixin_core::OrderType::Market, None);
+                }
+                Ok(())
+            }
+        }
+
+        let hc = InstrumentSpec {
+            id: "SHFE.hc".parse().unwrap(),
+            name: "热卷".into(),
+            ..spec()
+        };
+        let mut bars = Vec::new();
+        for i in 0..5u32 {
+            bars.push(spread_bar("SHFE.rb", i, 3000));
+            bars.push(spread_bar("SHFE.hc", i, 2000));
+        }
+        let ts_of = |r: &BacktestResult, code: &str| {
+            r.trades
+                .iter()
+                .find(|t| t.instrument.to_string().contains(code))
+                .map(|t| t.ts)
+        };
+        let run = |delay: u32| {
+            let cfg = BacktestConfig {
+                slippage_ticks: 0,
+                close_positions_at_end: false,
+                leg_delay_bars: delay,
+                ..BacktestConfig::default()
+            };
+            let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc.clone()]));
+            let engine = BacktestEngine::new(cfg, specs, Box::new(BothLegs { fired: false }));
+            engine.run(&bars, None).unwrap()
+        };
+
+        // 关闭腿差：两腿在同一根 bar 上同时成交（旧行为，必须保持不变）。
+        let base = run(0);
+        assert_eq!(
+            ts_of(&base, "rb"),
+            ts_of(&base, "hc"),
+            "未启用腿差时两腿同时成交"
+        );
+
+        // 开启腿差：后一腿晚一根 bar 成交，成交时点与价格都不再与前一腿对齐。
+        let delayed = run(1);
+        let a_ts = ts_of(&delayed, "rb").expect("A 腿应成交");
+        let b_ts = ts_of(&delayed, "hc").expect("B 腿应成交");
+        assert!(b_ts > a_ts, "后一腿必须晚于前一腿成交");
+        assert_eq!(
+            delayed.trades.len(),
+            base.trades.len(),
+            "腿差只改时点不改手数"
+        );
+    }
+
+    #[test]
+    fn collect_indicators_records_numeric_variables_only() {
+        // 报告要画价差/z/持仓，只采集能成图的数值变量；文本与非有限值一律跳过。
+        struct Vars;
+        impl Strategy for Vars {
+            fn name(&self) -> &str {
+                "vars"
+            }
+            fn on_init(&mut self, ctx: &mut StrategyCtx) -> yixin_strategy::Result<()> {
+                ctx.subscribe("SHFE.rb".parse().unwrap());
+                Ok(())
+            }
+            fn on_bar(&mut self, _ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+                Ok(())
+            }
+            fn variables(&self) -> Vec<(String, String)> {
+                vec![
+                    ("价差".into(), "12.5".into()),
+                    ("z".into(), "-1.75".into()),
+                    ("状态".into(), "持有".into()),
+                    ("β".into(), "NaN".into()),
+                ]
+            }
+        }
+        let specs = Arc::new(crate::SimpleSpecs::new(vec![spec()]));
+
+        let cfg = BacktestConfig {
+            collect_indicators: true,
+            ..BacktestConfig::default()
+        };
+        let r = BacktestEngine::new(cfg, specs.clone(), Box::new(Vars))
+            .run(&bars(), None)
+            .unwrap();
+        assert_eq!(r.indicators.len(), bars().len(), "每根 bar 一条采样");
+        let first = &r.indicators[0];
+        assert_eq!(first.dt, bars()[0].dt);
+        assert_eq!(first.values.get("价差"), Some(&12.5));
+        assert_eq!(first.values.get("z"), Some(&-1.75));
+        assert!(!first.values.contains_key("状态"), "文本变量不采集");
+        assert!(!first.values.contains_key("β"), "非有限值不采集");
+
+        // 开关默认关闭：普通回测与参数优化不付采集开销。
+        let r = BacktestEngine::new(BacktestConfig::default(), specs, Box::new(Vars))
+            .run(&bars(), None)
+            .unwrap();
+        assert!(r.indicators.is_empty());
     }
 
     #[test]

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { errorText } from "../format";
+import { errorText, instrumentLabel } from "../format";
+import { useDatasets } from "../hooks/useDatasets";
 import type { SlotView, StrategyInfo, StrategyInstanceSpec, StrategyRef } from "../types";
-import { Field } from "../ui";
+import { Field, confirmAction, toast } from "../ui";
 
 /** 参数草稿：数值以字符串形态编辑，应用时统一校验。 */
 type ParamDraft = Record<string, string>;
@@ -15,7 +16,8 @@ function InstanceCard(props: {
   slot: SlotView;
   running: boolean;
   busy: boolean;
-  onAct: (fn: () => Promise<unknown>) => void;
+  /** 执行实例操作；`okText` 有值时成功后弹全局提示。 */
+  onAct: (fn: () => Promise<unknown>, okText?: string) => void;
 }) {
   const { slot, running, busy, onAct } = props;
   const [draft, setDraft] = useState<ParamDraft>(() => draftOf(slot));
@@ -46,13 +48,17 @@ function InstanceCard(props: {
       next[k] = n;
     }
     setParamErr("");
-    onAct(() => api.setInstanceParams(slot.id, next));
+    onAct(() => api.setInstanceParams(slot.id, next), "参数已应用，实例已重建");
   };
 
-  const remove = () => {
-    if (window.confirm(`删除实例「${slot.name}」？（不影响已持久化配置外的数据）`)) {
-      onAct(() => api.removeInstance(slot.id));
-    }
+  const remove = async () => {
+    const ok = await confirmAction({
+      title: "删除实例",
+      message: `删除实例「${slot.name}」？（不影响已持久化配置外的数据）`,
+      confirmText: "删除",
+      danger: true,
+    });
+    if (ok) onAct(() => api.removeInstance(slot.id), `实例「${slot.name}」已删除`);
   };
 
   return (
@@ -60,7 +66,7 @@ function InstanceCard(props: {
       <header className="instance-head">
         <span className="instance-id mono">#{slot.id}</span>
         <strong className="instance-name">{slot.name}</strong>
-        <span className={`tag ${slot.enabled ? "up" : ""}`}>
+        <span className={`tag ${slot.enabled ? "ok" : ""}`}>
           {slot.enabled ? "运行" : "已停用"}
         </span>
         <span className="muted small instance-desc">{slot.desc || "-"}</span>
@@ -135,7 +141,7 @@ function InstanceCard(props: {
             </button>
             {dirty && <span className="muted small">应用会重建实例并清零统计</span>}
           </div>
-          {paramErr && <p className="small down">{paramErr}</p>}
+          {paramErr && <p className="small status-bad">{paramErr}</p>}
         </section>
 
         <section className="instance-stats">
@@ -236,12 +242,22 @@ export function InstancesPanel(props: {
       .split(/[,，\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+  const selectedInstruments = instruments();
 
-  const act = async (fn: () => Promise<unknown>) => {
+  // 实例合约只能来自行情数据模块的数据集（与回测/回放同一数据口径）。
+  const { datasets } = useDatasets();
+  const datasetInstruments = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const ds of datasets) if (!seen.has(ds.instrument)) seen.set(ds.instrument, ds.name);
+    return [...seen.entries()].map(([instrument, name]) => ({ instrument, name }));
+  }, [datasets]);
+
+  const act = async (fn: () => Promise<unknown>, okText?: string) => {
     setBusy(true);
     setErr("");
     try {
       await fn();
+      if (okText) toast(okText, "success");
       onChanged();
     } catch (e) {
       setErr(errorText(e));
@@ -253,7 +269,7 @@ export function InstancesPanel(props: {
   const submit = () => {
     if (!name.trim()) return setErr("实例名不能为空");
     const insts = instruments();
-    if (insts.length === 0) return setErr("至少填写一个合约（须在会话订阅清单内）");
+    if (insts.length === 0) return setErr("至少选择一个合约（来自行情数据集）");
     const params = parseParams(paramsText);
     if (params === null) return setErr("参数覆盖须为 JSON 对象，且值全为数字");
     const strategy: StrategyRef =
@@ -347,13 +363,24 @@ export function InstancesPanel(props: {
               </Field>
             </>
           )}
-          <Field label="合约（逗号分隔）" hint="须在自选或已保存实例中，会话启动时自动并入订阅清单">
-            <input
-              value={instrumentsText}
-              onChange={(e) => setInstrumentsText(e.target.value)}
-              placeholder="如 SHFE.rb2601 或 rb2601"
-              style={{ width: "17.6rem" }}
-            />
+          <Field label="合约（可多选）" hint="仅列出行情数据集中的合约；须在自选或已保存实例中，会话启动时自动并入订阅清单">
+            <select
+              multiple
+              value={selectedInstruments}
+              onChange={(e) =>
+                setInstrumentsText(
+                  [...e.target.selectedOptions].map((o) => o.value).join(","),
+                )
+              }
+              style={{ width: "17.6rem", minHeight: "6rem" }}
+            >
+              {datasetInstruments.length === 0 && <option value="">（无可用数据集）</option>}
+              {datasetInstruments.map((d) => (
+                <option key={d.instrument} value={d.instrument}>
+                  {instrumentLabel(d.name, d.instrument)}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="参数覆盖（JSON，可空）" hint='如 {"n": 20}'>
             <input
@@ -379,7 +406,7 @@ export function InstancesPanel(props: {
               slot={s}
               running={running}
               busy={busy}
-              onAct={(fn) => void act(fn)}
+              onAct={(fn, okText) => void act(fn, okText)}
             />
           ))}
         </div>

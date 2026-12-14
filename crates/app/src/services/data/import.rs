@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -9,10 +10,10 @@ use chrono::{NaiveDate, NaiveTime};
 use yixin_core::{Bar, InstrumentId, Price, TradingCalendar};
 use yixin_data::{MockConfig, MockMd};
 
-use crate::dto::{DataResponse, SinaUpdate};
+use crate::dto::{BatchImportReport, CsvImportItem, DataResponse, ImportFileResult, SinaUpdate};
 use crate::error::{AppError, AppResult};
 
-use super::{DataService, parse_instrument, retain_range};
+use super::{DataService, DataTaskControl, parse_instrument, retain_range};
 
 /// 东财合约清单缓存：交易所 → (拉取时刻, 全量合约)。
 static CONTRACT_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<crate::dto::ContractRow>)>>> =
@@ -62,18 +63,131 @@ impl DataService {
         period: &str,
         csv: &Path,
     ) -> AppResult<DataResponse> {
+        self.import_csv_with(instrument, period, csv, None)
+    }
+
+    /// 带取消控制的 CSV 导入：解析前、解析中与落盘前都会检查取消标志。
+    pub fn import_csv_with(
+        &self,
+        instrument: &str,
+        period: &str,
+        csv: &Path,
+        control: Option<&DataTaskControl>,
+    ) -> AppResult<DataResponse> {
+        if let Some(c) = control {
+            c.check_cancel()?;
+            c.progress(0, 1, csv.display().to_string(), 0);
+        }
         let id: InstrumentId = instrument
             .parse()
             .map_err(|e| AppError::Parse(format!("合约非法 {instrument}: {e}")))?;
         let tick = self.specs.tick_size(&id);
         let text = std::fs::read_to_string(csv)?;
-        let bars = parse_bars_csv(&text, &id, tick, &self.calendar)?;
+        let bars = parse_bars_csv(&text, &id, tick, &self.calendar, control)?;
         if bars.is_empty() {
             return Err(AppError::Invalid("CSV 没有有效数据行".into()));
         }
+        if let Some(c) = control {
+            c.check_cancel()?;
+        }
         let written = self.store().append(&id, period, &bars)?;
         tracing::info!(instrument = %id, period, written, "CSV 已导入");
+        if let Some(c) = control {
+            c.progress(1, 1, csv.display().to_string(), 0);
+        }
         self.describe(&id, period)
+    }
+
+    /// 批量导入 CSV：按数据集分组，跨数据集并行、同一数据集串行。
+    ///
+    /// 不同数据集各自持有写锁（`BarStore` 按数据集加文件锁），并行安全；
+    /// 同一数据集并行会互相覆盖，因此组内严格串行。单个文件失败只记录原因，
+    /// 不中断其它文件；取消后停止派发剩余文件，返回已完成部分的明细。
+    pub fn import_csv_batch(
+        &self,
+        items: Vec<CsvImportItem>,
+        control: Option<&DataTaskControl>,
+    ) -> BatchImportReport {
+        let total = items.len();
+        // 先按 `<合约>/<周期>` 分组，保证同一数据集只在一个线程里写。
+        let mut grouped: HashMap<(String, String), Vec<CsvImportItem>> = HashMap::new();
+        for item in items {
+            grouped
+                .entry((item.instrument.clone(), item.period.clone()))
+                .or_default()
+                .push(item);
+        }
+        let queue = Mutex::new(grouped.into_values().collect::<Vec<_>>());
+        let done = AtomicUsize::new(0);
+        let failed = AtomicUsize::new(0);
+        let results: Mutex<Vec<ImportFileResult>> = Mutex::new(Vec::with_capacity(total));
+
+        // 并行度取 CPU 核数与数据集组数的较小值，最多 4 路，避免大量线程抢磁盘。
+        let groups = queue.lock().map(|q| q.len()).unwrap_or(1).max(1);
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(1, 4)
+            .min(groups);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let group = match queue.lock() {
+                            Ok(mut q) => q.pop(),
+                            Err(e) => e.into_inner().pop(),
+                        };
+                        let Some(group) = group else { break };
+                        for item in group {
+                            // 逐文件检查取消：命中后本线程直接退出，剩余文件不再处理。
+                            if control.map(|c| c.cancelled()).unwrap_or(false) {
+                                return;
+                            }
+                            let dataset = format!("{}/{}", item.instrument, item.period);
+                            let outcome = self
+                                .import_csv_with(
+                                    &item.instrument,
+                                    &item.period,
+                                    Path::new(&item.path),
+                                    control,
+                                )
+                                .map(|r| (r.bars, None))
+                                .unwrap_or_else(|e| (0, Some(e.to_string())));
+                            if outcome.1.is_some() {
+                                failed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if let Ok(mut out) = results.lock() {
+                                out.push(ImportFileResult {
+                                    path: item.path.clone(),
+                                    dataset,
+                                    ok: outcome.1.is_none(),
+                                    bars: outcome.0,
+                                    error: outcome.1,
+                                });
+                            }
+                            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                            if let Some(c) = control {
+                                c.progress(n, total, item.path, failed.load(Ordering::Relaxed));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut files = results.into_inner().unwrap_or_else(|e| e.into_inner());
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let succeeded = files.iter().filter(|f| f.ok).count();
+        let bars = files.iter().filter(|f| f.ok).map(|f| f.bars).sum();
+        BatchImportReport {
+            failed: files.len() - succeeded,
+            succeeded,
+            bars,
+            // 有文件没来得及处理即代表被取消。
+            cancelled: files.len() < total,
+            files,
+        }
     }
 
     /// 在线导入历史行情（免 Python、免终端）。
@@ -91,6 +205,23 @@ impl DataService {
         start: Option<NaiveDate>,
         end: Option<NaiveDate>,
     ) -> AppResult<DataResponse> {
+        self.import_history_with(instrument, period, source, start, end, None)
+    }
+
+    /// 带取消控制的在线导入：拉取前后各检查一次（网络请求本身不可中断）。
+    pub fn import_history_with(
+        &self,
+        instrument: &str,
+        period: &str,
+        source: &str,
+        start: Option<NaiveDate>,
+        end: Option<NaiveDate>,
+        control: Option<&DataTaskControl>,
+    ) -> AppResult<DataResponse> {
+        if let Some(c) = control {
+            c.check_cancel()?;
+            c.progress(0, 1, format!("{instrument}/{period}"), 0);
+        }
         let id: InstrumentId = instrument
             .parse()
             .map_err(|e| AppError::Parse(format!("合约非法 {instrument}: {e}")))?;
@@ -144,6 +275,9 @@ impl DataService {
                 "{source} 没有返回 {instrument}/{period} 的有效数据（在线源深度有限）"
             )));
         }
+        if let Some(c) = control {
+            c.check_cancel()?;
+        }
         let written = self.store().append(&id, period, &bars)?;
         tracing::info!(
             instrument = %id,
@@ -152,6 +286,9 @@ impl DataService {
             written,
             "在线历史行情已导入"
         );
+        if let Some(c) = control {
+            c.progress(1, 1, format!("{id}/{period}"), 0);
+        }
         self.describe(&id, period)
     }
 
@@ -267,7 +404,15 @@ impl DataService {
         };
         let p = product.trim().to_ascii_lowercase();
         if !p.is_empty() {
-            rows.retain(|r| r.code.to_ascii_lowercase().starts_with(&p));
+            // 合约标识是 `交易所.合约`，品种过滤只看点号后的合约代码。
+            rows.retain(|r| {
+                let code = r
+                    .instrument
+                    .split_once(InstrumentId::SEPARATOR)
+                    .map(|(_, code)| code)
+                    .unwrap_or(r.instrument.as_str());
+                code.to_ascii_lowercase().starts_with(&p)
+            });
         }
         Ok(rows)
     }
@@ -278,6 +423,7 @@ fn parse_bars_csv(
     id: &InstrumentId,
     tick: f64,
     calendar: &TradingCalendar,
+    control: Option<&DataTaskControl>,
 ) -> AppResult<Vec<Bar>> {
     // Excel 导出的 CSV 常带 UTF-8 BOM，不去掉会导致表头首列匹配失败。
     let text = text.trim_start_matches('\u{feff}');
@@ -307,6 +453,12 @@ fn parse_bars_csv(
 
     let mut out = Vec::new();
     for (lineno, line) in lines.enumerate() {
+        // 大文件每 2048 行检查一次取消，避免整份解析不可中断。
+        if lineno % 2048 == 0 {
+            if let Some(c) = control {
+                c.check_cancel()?;
+            }
+        }
         let fields: Vec<&str> = line.split(',').map(str::trim).collect();
         let get = |i: usize| -> &str { fields.get(i).copied().unwrap_or("") };
         let raw = get(i_date).trim_matches('"');
@@ -383,7 +535,7 @@ mod tests {
                    2026-11-16 09:00:00,3010,3020,3000,3015,10,100\n";
         let id: InstrumentId = "SHFE.rb".parse().unwrap();
         let cal = TradingCalendar::default();
-        let bars = parse_bars_csv(csv, &id, 1.0, &cal).unwrap();
+        let bars = parse_bars_csv(csv, &id, 1.0, &cal, None).unwrap();
         let monday = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
         assert_eq!(bars[0].trading_day, monday, "周五夜盘应归下周一");
         assert_eq!(bars[1].trading_day, monday, "日盘归当日");

@@ -4,6 +4,42 @@
 
 use std::collections::HashMap;
 
+use yixin_core::ParamValue;
+
+/// 从请求参数里提取数值子集：文本参数（合约代码、方向）原样保留在请求里，
+/// 不进入引擎的数值覆盖与扫参网格。
+pub fn numeric(params: &HashMap<String, ParamValue>) -> HashMap<String, f64> {
+    params
+        .iter()
+        .filter_map(|(k, v)| v.as_f64().map(|n| (k.clone(), n)))
+        .collect()
+}
+
+/// 把纯数字参数表转成类型化参数（脚本回调用）。
+pub fn to_typed(params: &HashMap<String, f64>) -> HashMap<String, ParamValue> {
+    params
+        .iter()
+        .map(|(k, v)| (k.clone(), ParamValue::Number(*v)))
+        .collect()
+}
+
+/// 类型化参数打底 + 扫参数值覆盖：扫参只改数字，文本参数保持请求里的值。
+pub fn merge_numeric(
+    base: &HashMap<String, ParamValue>,
+    overrides: &HashMap<String, f64>,
+) -> HashMap<String, ParamValue> {
+    let mut out = base.clone();
+    for (k, v) in overrides {
+        out.insert(k.clone(), ParamValue::Number(*v));
+    }
+    out
+}
+
+/// 读取文本参数（`None` 表示未配置或配成了数字）。
+pub fn text_param<'a>(params: &'a HashMap<String, ParamValue>, key: &str) -> Option<&'a str> {
+    params.get(key).and_then(|v| v.as_str())
+}
+
 /// 正整数参数覆盖（窗口、快慢周期）。
 pub fn param_usize(params: &HashMap<String, f64>, key: &str) -> Option<usize> {
     params

@@ -1,6 +1,8 @@
 //! 行情：K 线视图、自选报价与合约代码规范化。
 
 use serde::Serialize;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::State;
 use yixin_data::{aggregate_bars, aggregate_daily_bars};
 
@@ -35,7 +37,7 @@ pub(crate) struct MarketView {
     open_interest: i64,
 }
 
-#[derive(Serialize, ts_rs::TS)]
+#[derive(Clone, Serialize, ts_rs::TS)]
 pub(crate) struct MarketQuote {
     instrument: String,
     period: String,
@@ -97,9 +99,24 @@ fn period_rank(period: &str) -> usize {
     }
 }
 
+/// 概览结果缓存：数据修订号不变时，多页面并发/重复调用直接复用，避免反复扫盘与聚合。
+static OVERVIEW_CACHE: Mutex<Option<(u64, Instant, Vec<MarketQuote>)>> = Mutex::new(None);
+/// 兜底 TTL：修订号未变但实时落盘可能已推进尾根，超过该时长允许重算。
+const OVERVIEW_TTL: Duration = Duration::from_secs(3);
+
 /// 自选合约的报价：只读取 1m/1d 原始数据，其余周期在内存中实时合成。
 #[tauri::command]
 pub(crate) fn market_overview(state: State<'_, AppState>) -> Result<Vec<MarketQuote>, String> {
+    let revision = state.hub.revision();
+    if let Some((rev, at, cached)) = OVERVIEW_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if *rev == revision && at.elapsed() < OVERVIEW_TTL {
+            return Ok(cached.clone());
+        }
+    }
     let datasets = state.data().datasets().map_err(err)?;
     // 按合约汇总磁盘上可用的原始周期；派生周期目录会被清理，这里不再依赖它们。
     let mut sources: std::collections::BTreeMap<String, (bool, bool)> =
@@ -161,6 +178,9 @@ pub(crate) fn market_overview(state: State<'_, AppState>) -> Result<Vec<MarketQu
             .cmp(&b.instrument)
             .then_with(|| period_rank(&a.period).cmp(&period_rank(&b.period)))
     });
+    *OVERVIEW_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((revision, Instant::now(), out.clone()));
     Ok(out)
 }
 
@@ -251,7 +271,7 @@ pub(crate) fn get_market(
     })
 }
 
-/// 把用户输入的合约代码规范成 CTP 原生写法（`rb2601`/`MA605`/`IF2611`）。
+/// 把用户输入的合约代码规范成统一标识（`SHFE.rb2601`/`CZCE.MA605`/`CFFEX.IF2611`）。
 #[tauri::command]
 pub(crate) fn normalize_instrument(instrument: String) -> Result<String, String> {
     instrument

@@ -4,14 +4,13 @@ import { CompliancePanel } from "../components/CompliancePanel";
 import { errorText } from "../format";
 import type { ProductKind } from "../modules/types";
 import type { AppConfig, AppInfo, RuntimeMetrics, SystemHealth } from "../types";
-import { Card, Empty, ErrorBanner, Field, Stat } from "../ui";
+import { Card, Empty, ErrorBanner, Field, Stat, confirmAction, toast } from "../ui";
 import { applyZoom, loadZoom, ZOOM_STEPS, type ZoomLevel } from "../uiZoom";
 
 export default function SettingsPage({ product = "strategy" }: { product?: ProductKind }) {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   /** 应用元数据：报送封面字段（包大小/AppID/柜台）只读展示。 */
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
@@ -91,7 +90,8 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
       <>
         {zoomCard}
         <Card title="设置">
-          <Empty text={error || "读取配置中…"} />
+          {/* 加载中与读取失败要能区分：原先两者共用一句 Empty 文案。 */}
+          {error ? <ErrorBanner message={error} onClose={() => setError("")} /> : <Empty text="读取配置中…" />}
         </Card>
       </>
     );
@@ -107,20 +107,21 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
     setConfig({ ...config, monitor: { ...config.monitor, [key]: value } });
 
   const save = async () => {
-    if (
-      config.risk.emergency_flatten_on.length > 0 &&
-      !window.confirm(
-        "自动减仓已开启：保证金或日内亏损熔断时会对全部持仓市价平仓。\n这是与「熔断只禁开仓」相反的行为，确认保存？",
-      )
-    ) {
-      return;
+    if (config.risk.emergency_flatten_on.length > 0) {
+      const ok = await confirmAction({
+        title: "自动减仓确认",
+        message:
+          "自动减仓已开启：保证金或日内亏损熔断时会对全部持仓市价平仓。\n这是与「熔断只禁开仓」相反的行为，确认保存？",
+        confirmText: "确认保存",
+        danger: true,
+      });
+      if (!ok) return;
     }
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       await api.saveConfig(config);
-      setMessage("配置已写入 config/app.toml");
+      toast("配置已写入 config/app.toml", "success");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -141,14 +142,6 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
       </div>
 
       {error && <ErrorBanner message={error} onClose={() => setError("")} />}
-      {message && (
-        <div className="banner ok">
-          <span>{message}</span>
-          <button className="link" onClick={() => setMessage("")}>
-            关闭
-          </button>
-        </div>
-      )}
 
       {zoomCard}
 
@@ -405,7 +398,15 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
           <>
             <p className="muted small">
               整体状态：{" "}
-              <strong className={health.overall === "ok" ? "up" : health.overall === "warn" ? "warn" : "down"}>
+              <strong
+                className={
+                  health.overall === "ok"
+                    ? "status-ok"
+                    : health.overall === "warn"
+                      ? "status-warn"
+                      : "status-bad"
+                }
+              >
                 {levelText[health.overall] ?? health.overall}
               </strong>
             </p>
@@ -422,7 +423,11 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
                   {health.checks.map((c) => (
                     <tr key={c.name}>
                       <td>{c.name}</td>
-                      <td className={c.level === "ok" ? "up" : c.level === "warn" ? "warn" : "down"}>
+                      <td
+                        className={
+                          c.level === "ok" ? "status-ok" : c.level === "warn" ? "status-warn" : "status-bad"
+                        }
+                      >
                         {levelText[c.level] ?? c.level}
                       </td>
                       <td className="small">{c.detail}</td>

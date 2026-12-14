@@ -6,8 +6,8 @@
 
 use chrono::NaiveDate;
 use yixin_core::{
-    Direction, Event, InstrumentId, Money, Offset, Order, OrderId, OrderRequest, OrderStatus,
-    OrderType, OrderUpdate, Price, Side, SpecSource, Trade,
+    Direction, Event, InstrumentId, Money, Order, OrderId, OrderRequest, OrderStatus, OrderType,
+    OrderUpdate, Price, Side, Trade,
 };
 
 use super::{TdCtx, TdState, direction_from_ctp, lock, offset_from_ctp, status_from_ctp};
@@ -103,7 +103,12 @@ pub(super) unsafe extern "C" fn on_fill(
             } else {
                 Side::Long
             };
-            let mult = st.multipliers.get(&instrument).copied().unwrap_or(1).max(1) as f64;
+            let mult = st
+                .multipliers
+                .get(&instrument_id)
+                .copied()
+                .unwrap_or(1)
+                .max(1) as f64;
             let pos = st
                 .positions
                 .iter()

@@ -28,7 +28,8 @@ pub use algos::{
 };
 pub use backtest::BacktestEngine;
 pub use config::{
-    BacktestConfig, BacktestResult, DailyEquity, EquityPoint, LogEntry, Progress, RiskRejectRecord,
+    BacktestConfig, BacktestResult, DailyEquity, EquityPoint, IndicatorPoint, LogEntry, Progress,
+    RiskRejectRecord, RollPlan,
 };
 pub use errors::{EngineError, Result};
 pub use live::{
@@ -36,13 +37,16 @@ pub use live::{
     PortfolioGreeks, PositionStopView, ProductContribution, SimRouter, SlotView, StrategySlot,
 };
 pub use matcher::{MatchOutcome, PendingOrder};
-pub use metrics::{InstrumentAttribution, Metrics, MonthlyReturn};
+pub use metrics::{InstrumentAttribution, Metrics, MonthlyReturn, aggregate};
 pub use monte_carlo::{MonteCarloConfig, MonteCarloStats, run_monte_carlo};
 pub use optimize::{
-    AxisSensitivity, GaConfig, OptResult, ParamGrid, SensitivityPoint, run_genetic,
-    run_genetic_opt, run_grid, run_grid_opt, run_random, run_random_opt, sensitivity,
+    AxisSensitivity, FoldResult, FoldWindow, GaConfig, OptResult, ParamGrid, SensitivityPoint,
+    run_genetic, run_genetic_opt, run_grid, run_grid_opt, run_random, run_random_opt, sensitivity,
+    walk_forward_folds,
 };
-pub use report::{ReportMeta, render_html, write_html};
+pub use report::{
+    HeatmapSpec, ReportMeta, render_heatmap_html, render_html, write_html, write_text,
+};
 pub use specs::SimpleSpecs;
 pub use stats::{
     BOOTSTRAP_BLOCK, BOOTSTRAP_SAMPLES, BootstrapCI, bootstrap_ci, default_bootstrap_ci,

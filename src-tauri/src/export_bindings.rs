@@ -61,6 +61,7 @@ mod tests {
             yixin_risk::monitor::MonitorLimits,
             yixin_risk::monitor::GroupBudget,
             yixin_risk::stats::RiskStats,
+            yixin_risk::stats::InstrumentStats,
             yixin_risk::PortfolioVar,
         }
 
@@ -79,6 +80,8 @@ mod tests {
             yixin_engine::LogEntry,
             yixin_engine::RiskRejectRecord,
             yixin_engine::BacktestResult,
+            yixin_engine::IndicatorPoint,
+            yixin_engine::FoldResult,
             yixin_engine::Metrics,
             yixin_engine::MonthlyReturn,
             yixin_engine::InstrumentAttribution,
@@ -124,6 +127,8 @@ mod tests {
             yixin_app::DatasetDetail,
             yixin_app::DatasetQualitySummary,
             yixin_app::StoreQualityReport,
+            yixin_app::ImportFileResult,
+            yixin_app::BatchImportReport,
             yixin_app::DatasetReadiness,
             yixin_app::TickDayInfo,
             yixin_app::DeleteReport,
@@ -156,24 +161,24 @@ mod tests {
             yixin_gateway_ctp::TdSnapshot,
         }
 
-        // src-tauri（15，commands 子模块私有但条目在 crate 根 re-export）
+        // desktop 壳库（16，命令层类型）
         export_all! { cfg;
-            crate::AppInfo,
-            crate::OptionGreeks,
-            crate::ProductView,
-            crate::MarketBar,
-            crate::MarketView,
-            crate::MarketQuote,
-            crate::MdTick,
-            crate::PriceLevel,
-            crate::MdBar,
-            crate::MdStatus,
-            crate::AccountInfo,
-            crate::TradingSnapshot,
-            crate::TradingPoll,
-            crate::CloseReport,
-            crate::ManualOrder,
-            crate::DataChanged,
+            crate::commands::base::AppInfo,
+            crate::commands::base::OptionGreeks,
+            crate::commands::base::ProductView,
+            crate::commands::base::MarketBar,
+            crate::commands::base::MarketView,
+            crate::commands::base::MarketQuote,
+            crate::commands::base::MdTick,
+            crate::commands::base::PriceLevel,
+            crate::commands::base::MdBar,
+            crate::commands::base::MdStatus,
+            crate::commands::base::AccountInfo,
+            crate::commands::strategy_trading::TradingSnapshot,
+            crate::commands::strategy_trading::TradingPoll,
+            crate::commands::strategy_trading::CloseReport,
+            crate::commands::strategy_trading::ManualOrder,
+            crate::commands::base::DataChanged,
         }
     }
 }

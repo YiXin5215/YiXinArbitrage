@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { money, num, signed } from "../../format";
+import { instrumentLabel, money, num, signed } from "../../format";
 import { Empty } from "../../ui";
 import type { Account, InstrumentSpec, Order, Position, PositionStopView } from "../../types";
 import { ACTIVE_STATUS, toneOf } from "./shared";
@@ -161,8 +161,15 @@ export function PositionsTable({
     setEditing(null);
   };
 
-  const sortMark = (key: PositionSortKey) =>
-    sortKey === key ? (sortAsc ? " ↑" : " ↓") : "";
+  // 排序列用真实按钮承载：th 上的 onClick 键盘与读屏都拿不到。
+  const sortHead = (key: PositionSortKey, label: string) => (
+    <th aria-sort={sortKey === key ? (sortAsc ? "ascending" : "descending") : "none"}>
+      <button className="th-sort" onClick={() => toggleSort(key)}>
+        {label}
+        <span className="th-sort-arrow">{sortKey === key ? (sortAsc ? "↑" : "↓") : ""}</span>
+      </button>
+    </th>
+  );
 
   return (
     <>
@@ -202,25 +209,17 @@ export function PositionsTable({
         <table>
           <thead>
             <tr>
-              <th onClick={() => toggleSort("instrument")} style={{ cursor: "pointer" }}>
-                合约{sortMark("instrument")}
-              </th>
+              {sortHead("instrument", "合约")}
               <th>方向</th>
               <th>今仓</th>
               <th>昨仓</th>
-              <th onClick={() => toggleSort("qty")} style={{ cursor: "pointer" }}>
-                总持仓{sortMark("qty")}
-              </th>
+              {sortHead("qty", "总持仓")}
               <th>可平</th>
               <th>均价</th>
               <th>最新</th>
-              <th onClick={() => toggleSort("pnl")} style={{ cursor: "pointer" }}>
-                浮动盈亏{sortMark("pnl")}
-              </th>
+              {sortHead("pnl", "浮动盈亏")}
               <th>收益率</th>
-              <th onClick={() => toggleSort("margin")} style={{ cursor: "pointer" }}>
-                保证金{sortMark("margin")}
-              </th>
+              {sortHead("margin", "保证金")}
               <th>风险度</th>
               <th>止损止盈</th>
               {showOps && <th>操作</th>}
@@ -251,7 +250,7 @@ export function PositionsTable({
                   <tr>
                     <td className="mono">
                       <button className="cell-link" onClick={() => onPick?.(p.instrument)}>
-                        {p.instrument}
+                        {instrumentLabel(spec?.name, p.instrument)}
                       </button>
                     </td>
                     <td className={p.side === "long" ? "up" : "down"}>

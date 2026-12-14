@@ -1,4 +1,5 @@
 import { money, pct, signed } from "../../format";
+import { useInstrumentNames } from "../../instrumentNames";
 import { Sparkline, Stat } from "../../ui";
 import type { CostBreakdown, DiffKind, EquitySample, ReconcileReport } from "../../types";
 import { toneOf } from "./shared";
@@ -26,6 +27,7 @@ export function EquityCostPanel({
 
   const tone = change === 0 ? "plain" : change > 0 ? "up" : "down";
   const rows = costs?.by_product ?? [];
+  const { labelOf } = useInstrumentNames();
 
   return (
     <div className="cost-panel">
@@ -93,7 +95,7 @@ export function EquityCostPanel({
             ) : (
               rows.map((r) => (
                 <tr key={r.product}>
-                  <td className="mono">{r.product}</td>
+                  <td className="mono">{labelOf(r.product)}</td>
                   <td>{r.trades}</td>
                   <td className={toneOf(r.realized)}>{money(r.realized)}</td>
                   <td className="down">{money(r.commission)}</td>
@@ -140,6 +142,7 @@ export function ReconcilePanel({
   const diffCount = report
     ? report.position_diffs.length + report.order_diffs.length + report.untracked_order_refs.length
     : 0;
+  const { labelOf } = useInstrumentNames();
 
   return (
     <div className="reconcile">
@@ -183,7 +186,7 @@ export function ReconcilePanel({
                 <tbody>
                   {report.position_diffs.map((d) => (
                     <tr key={`${d.instrument}-${d.side}`}>
-                      <td className="mono">{d.instrument}</td>
+                      <td className="mono">{labelOf(d.instrument)}</td>
                       <td>{d.side === "long" ? "多" : "空"}</td>
                       <td>{d.local_qty}</td>
                       <td>{d.remote_qty}</td>

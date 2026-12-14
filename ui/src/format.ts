@@ -35,3 +35,15 @@ export const errorText = (e: unknown): string => {
   if (e instanceof Error) return e.message;
   return JSON.stringify(e);
 };
+
+/**
+ * 合约统一展示：`名称（合约代码）`，名称取自行情数据模块。
+ * 名称缺失时退回裸合约代码。
+ */
+export const instrumentLabel = (
+  name: string | null | undefined,
+  instrument: string,
+): string => {
+  const text = (name ?? "").trim();
+  return text ? `${text}（${instrument}）` : instrument;
+};

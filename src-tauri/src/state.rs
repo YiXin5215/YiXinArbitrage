@@ -10,25 +10,18 @@ use yixin_core::{RuntimeCounters, TradingCalendar};
 use yixin_data::InstrumentSpecs;
 use yixin_engine::LiveConfig;
 use yixin_gateway_ctp::MdGateway;
-#[cfg(feature = "strategy")]
-use yixin_mod_strategy_trading::StrategyService;
 use yixin_mod_strategy_trading::{BacktestService, TradingService};
 
-/// 产品元信息：两个应用壳共用同一套服务，仅品牌与配置档案不同。
+/// 产品元信息：仅套利交易端。
 #[derive(Debug, Clone, Copy)]
 pub struct Product {
     pub id: &'static str,
     pub name: &'static str,
-    /// 配置档案名；`None` 为策略交易端，沿用默认目录。
+    /// 配置档案名。
     pub profile: Option<&'static str>,
 }
 
 impl Product {
-    pub const STRATEGY: Product = Product {
-        id: "strategy",
-        name: "CTA 策略交易",
-        profile: None,
-    };
     pub const ARBITRAGE: Product = Product {
         id: "arbitrage",
         name: "套利交易",
@@ -125,14 +118,7 @@ impl AppState {
         .with_registry(self.registry.clone())
     }
 
-    /// 策略源码服务：仅策略端（CTA）使用。
-    #[cfg(feature = "strategy")]
-    pub(crate) fn strategies(&self) -> StrategyService {
-        StrategyService::new(self.paths.clone())
-    }
-
     /// 套利服务：复用同一份规格与日历，价差口径与回测一致。
-    #[cfg(feature = "arbitrage")]
     pub(crate) fn arbitrage(&self) -> yixin_mod_arbitrage::ArbitrageService {
         yixin_mod_arbitrage::ArbitrageService::with_calendar(
             self.paths.clone(),
@@ -158,8 +144,12 @@ impl AppState {
         self.hub.apply_config(config);
     }
 
-    /// 会话启动的资金/滑点：映射逻辑在 `yixin_app::live_config`，壳层只传状态。
-    pub(crate) fn live_config_session(&self, req: &SessionRequest) -> LiveConfig {
+    /// 会话启动的资金/滑点与驱动周期：映射逻辑在 `yixin_app::live_config`，壳层只传状态。
+    pub(crate) fn live_config_session(
+        &self,
+        req: &SessionRequest,
+        bar_period: yixin_core::Timeframe,
+    ) -> LiveConfig {
         yixin_app::live_config(
             &self.config(),
             &self.paths,
@@ -167,6 +157,7 @@ impl AppState {
             &self.counters,
             req.initial_balance,
             req.slippage_ticks,
+            bar_period,
         )
     }
 

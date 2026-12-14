@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { errorText, pct } from "../format";
 import type { CommissionRate, ProductView } from "../types";
-import { Card, Empty, ErrorBanner, Field } from "../ui";
+import { Card, Empty, ErrorBanner, Field, toast } from "../ui";
 
 /** 编辑态：交易时段用逗号分隔的文本，保存时再拆成数组。 */
 type Draft = Omit<ProductView, "session"> & { session: string };
@@ -125,7 +125,6 @@ export default function ProductPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
 
   const apply = (list: ProductView[], select?: string) => {
     setProducts(list);
@@ -157,19 +156,18 @@ export default function ProductPage() {
   const select = (p: ProductView) => {
     setCode(p.code);
     setDraft(toDraft(p));
-    setMessage("");
   };
 
   const save = async () => {
     if (!draft) return;
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const list = await api.saveProduct(toView(draft));
       apply(list, draft.code);
-      setMessage(
+      toast(
         `${draft.code} 已保存：合约参数/费率写入 config/instruments.toml，基本面写入 config/products.toml`,
+        "success",
       );
     } catch (e) {
       setError(errorText(e));
@@ -196,14 +194,6 @@ export default function ProductPage() {
       </div>
 
       {error && <ErrorBanner message={error} onClose={() => setError("")} />}
-      {message && (
-        <div className="banner ok">
-          <span>{message}</span>
-          <button className="link" onClick={() => setMessage("")}>
-            关闭
-          </button>
-        </div>
-      )}
 
       <div className="split">
         <Card
@@ -217,8 +207,10 @@ export default function ProductPage() {
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {filtered.length === 0 ? (
-            <Empty text={loading ? "读取品种信息…" : "没有匹配的品种"} />
+          {loading ? (
+            <p className="muted small">读取品种信息…</p>
+          ) : filtered.length === 0 ? (
+            <Empty text="没有匹配的品种" />
           ) : (
             <div className="watch-list">
               {filtered.map((p) => (
@@ -374,7 +366,7 @@ export default function ProductPage() {
           </div>
         ) : (
           <Card title={current?.code ?? "品种信息"}>
-            <Empty text={loading ? "读取品种信息…" : "请选择左侧品种"} />
+            {loading ? <p className="muted small">读取品种信息…</p> : <Empty text="请选择左侧品种" />}
           </Card>
         )}
       </div>

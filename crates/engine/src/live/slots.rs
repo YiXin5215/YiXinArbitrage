@@ -9,6 +9,7 @@ impl LiveEngine {
     pub fn add_slot(&mut self, mut slot: StrategySlot) -> Result<u64> {
         self.next_slot_id += 1;
         slot.id = self.next_slot_id;
+        slot.ctx.set_bar_period(self.config.bar_period.as_str());
         slot.strategy.on_init(&mut slot.ctx)?;
         slot.inited = true;
         slot.params = slot.strategy.params().into_iter().collect();
@@ -67,6 +68,7 @@ impl LiveEngine {
             return Err(EngineError::Router(format!("策略实例 #{id} 不存在")));
         };
         let mut ctx = StrategyCtx::with_specs(specs);
+        ctx.set_bar_period(self.config.bar_period.as_str());
         strategy.on_init(&mut ctx)?;
         let _ = slot.strategy.on_stop(&mut slot.ctx);
         slot.strategy = strategy;
@@ -119,6 +121,7 @@ impl LiveEngine {
                 instrument: o.request.instrument.clone(),
                 direction: o.request.direction,
                 offset: o.request.offset,
+                price: o.request.price,
                 qty: o.request.qty,
                 filled_qty: o.filled_qty,
                 status: o.status,

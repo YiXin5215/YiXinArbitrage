@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { num } from "./format";
 
 /** 折叠状态读写：localStorage 在隐私模式可能抛错，读写都兜底。 */
 function loadCollapsed(key: string): boolean {
@@ -123,10 +131,12 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={`seg ${className}`}>
+    <div className={`seg ${className}`} role="tablist">
       {items.map((item) => (
         <button
           key={item.key}
+          role="tab"
+          aria-selected={item.key === value}
           className={item.key === value ? "active" : ""}
           onClick={() => onChange(item.key)}
         >
@@ -165,7 +175,8 @@ export function Stat({
 }: {
   label: string;
   value: ReactNode;
-  tone?: "plain" | "up" | "down";
+  /** up/down 表示涨跌方向；ok/bad/warn 表示良莠判断，不随涨跌配色翻转。 */
+  tone?: "plain" | "up" | "down" | "ok" | "bad" | "warn";
   /** 悬停说明，用于口径类指标（如 β、半衰期）的来源。 */
   hint?: string;
 }) {
@@ -188,7 +199,102 @@ export function ErrorBanner({ message, onClose }: { message: string; onClose: ()
   );
 }
 
-export function Empty({ text }: { text: string }) {
+/** 统一确认弹窗：危险操作显式点击确认，Esc/点击遮罩取消。 */
+export function ConfirmDialog({
+  title,
+  message,
+  confirmText = "确认",
+  cancelText = "取消",
+  danger = false,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  message: ReactNode;
+  confirmText?: string;
+  cancelText?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const titleId = useId();
+  const bodyId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+  useEffect(() => {
+    // 默认聚焦「取消」，避免误触 Enter 直接执行危险操作。
+    cancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onCancelRef.current();
+        return;
+      }
+      // 焦点陷阱：Tab 在弹窗内循环，避免跑到背后的保存按钮上。
+      if (e.key !== "Tab" || !boxRef.current) return;
+      const nodes = boxRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (!e.shiftKey && (active === last || !boxRef.current.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && (active === first || !boxRef.current.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy]);
+  return (
+    <div
+      className="modal-mask"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        ref={boxRef}
+        className="modal confirm-modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={bodyId}
+      >
+        <h2 id={titleId}>{title}</h2>
+        <div className="confirm-body" id={bodyId}>{message}</div>
+        <div className="modal-foot">
+          <button ref={cancelRef} className="ghost" onClick={onCancel} disabled={busy}>
+            {cancelText}
+          </button>
+          <button className={danger ? "danger" : "primary"} onClick={onConfirm} disabled={busy}>
+            {busy ? "处理中…" : confirmText}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Empty({
+  text,
+  children,
+  action,
+}: {
+  text?: string;
+  /** 补充说明，例如首启引导的下一步。 */
+  children?: ReactNode;
+  /** 空状态下的操作入口（按钮），避免用户无路可走。 */
+  action?: ReactNode;
+}) {
   return (
     <div className="empty">
       <svg
@@ -204,8 +310,134 @@ export function Empty({ text }: { text: string }) {
         <rect x="3" y="4" width="18" height="16" rx="2.5" />
         <path d="M3 9h18M8 9v11" />
       </svg>
-      <span>{text}</span>
+      {text && <span>{text}</span>}
+      {children}
+      {action && <div className="empty-action">{action}</div>}
     </div>
+  );
+}
+
+/* ========================= 全局提示与确认 =========================
+   各页面不再各自维护 notice/banner 与 window.confirm：
+   - toast() 写入模块级队列，App 挂载的 <Toaster/> 统一渲染；
+   - confirmAction() 返回 Promise<boolean>，由 <ConfirmHost/> 复用 ConfirmDialog 渲染。 */
+
+export type ToastTone = "info" | "success" | "error";
+
+export interface ToastItem {
+  id: number;
+  tone: ToastTone;
+  message: string;
+}
+
+let toastSeq = 0;
+let toastItems: ToastItem[] = [];
+const toastListeners = new Set<() => void>();
+
+function pushToast(next: ToastItem[]) {
+  toastItems = next;
+  for (const listener of toastListeners) listener();
+}
+
+/** 全局轻提示：任意模块调用即可，无需传状态。 */
+export function toast(message: string, tone: ToastTone = "info") {
+  const id = ++toastSeq;
+  pushToast([...toastItems, { id, tone, message }]);
+  // 错误停留更久，便于读完原因。
+  window.setTimeout(() => dismissToast(id), tone === "error" ? 6000 : 3200);
+}
+
+export function dismissToast(id: number) {
+  if (!toastItems.some((item) => item.id === id)) return;
+  pushToast(toastItems.filter((item) => item.id !== id));
+}
+
+function subscribeToast(listener: () => void) {
+  toastListeners.add(listener);
+  return () => {
+    toastListeners.delete(listener);
+  };
+}
+
+/** 提示容器：只在 App 顶部挂载一次。 */
+export function Toaster() {
+  const items = useSyncExternalStore(subscribeToast, () => toastItems);
+  if (items.length === 0) return null;
+  return (
+    <div className="toaster" aria-live="polite" aria-atomic="false">
+      {items.map((item) => (
+        <div
+          className={`toast ${item.tone}`}
+          key={item.id}
+          role={item.tone === "error" ? "alert" : "status"}
+        >
+          <span className="toast-text">{item.message}</span>
+          <button className="toast-close" onClick={() => dismissToast(item.id)} aria-label="关闭提示">
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export interface ConfirmOptions {
+  title: string;
+  message: ReactNode;
+  confirmText?: string;
+  cancelText?: string;
+  /** 危险操作（平仓、删除、撤单）用红色确认按钮。 */
+  danger?: boolean;
+}
+
+interface PendingConfirm extends ConfirmOptions {
+  resolve: (ok: boolean) => void;
+}
+
+let pendingConfirm: PendingConfirm | null = null;
+const confirmListeners = new Set<() => void>();
+
+function notifyConfirm() {
+  for (const listener of confirmListeners) listener();
+}
+
+/** 命令式确认：`if (!(await confirmAction({...}))) return;`。 */
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+  // 新请求顶掉旧请求：旧 Promise 按「取消」结算，避免悬挂。
+  pendingConfirm?.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    pendingConfirm = { ...options, resolve };
+    notifyConfirm();
+  });
+}
+
+function subscribeConfirm(listener: () => void) {
+  confirmListeners.add(listener);
+  return () => {
+    confirmListeners.delete(listener);
+  };
+}
+
+/** 确认容器：只在 App 顶部挂载一次。 */
+export function ConfirmHost() {
+  const request = useSyncExternalStore(subscribeConfirm, () => pendingConfirm);
+  if (!request) return null;
+  const settle = (ok: boolean) => {
+    const current = pendingConfirm;
+    pendingConfirm = null;
+    notifyConfirm();
+    current?.resolve(ok);
+  };
+  return (
+    <ConfirmDialog
+      title={request.title}
+      message={request.message}
+      confirmText={request.confirmText}
+      cancelText={request.cancelText}
+      danger={request.danger}
+      onConfirm={() => settle(true)}
+      onCancel={() => settle(false)}
+    />
   );
 }
 
@@ -227,11 +459,14 @@ export function Sparkline({
   width = 640,
   height = 140,
   color = "var(--accent)",
+  label = "权益曲线",
 }: {
   values: number[];
   width?: number;
   height?: number;
   color?: string;
+  /** 图形可访问名，读屏用户据此知道曲线含义。 */
+  label?: string;
 }) {
   const rawId = useId();
   const gradientId = `spark-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -248,7 +483,14 @@ export function Sparkline({
   const grid = [0.25, 0.5, 0.75];
 
   return (
-    <svg className="spark" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+    <svg
+      className="spark"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={`${label}：首值 ${num(values[0])}，末值 ${num(values[values.length - 1])}，最高 ${num(max)}，最低 ${num(min)}`}
+    >
+      <title>{`${label}（${values.length} 个点）`}</title>
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity={0.3} />

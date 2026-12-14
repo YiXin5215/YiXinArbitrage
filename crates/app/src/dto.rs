@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use yixin_core::ParamValue;
 use yixin_engine::{OptResult, ParamGrid};
 
 fn default_period() -> String {
@@ -45,6 +46,15 @@ pub struct BacktestRequest {
     /// 0.1 表示最多吃掉该 bar 十分之一成交量。
     #[serde(default)]
     pub max_fill_participation: Option<f64>,
+    /// 双腿时序偏差：同一批订单里后一腿比前一腿晚成交的撮合次数。
+    ///
+    /// 单位是「撮合机会」：K 线回测为 bar 数，tick 回测为 tick 数。
+    /// 实盘两腿不会同时成交，回测同价同根成交会低估腿差成本；0/缺省为关闭。
+    #[serde(default)]
+    pub leg_delay_bars: Option<u32>,
+    /// 后一腿额外滑点（tick），叠加在全局滑点之上；0/缺省为不叠加。
+    #[serde(default)]
+    pub leg_delay_slip_ticks: Option<i64>,
     /// 对锁保证金优惠比例（0~1）：期货多空对冲部分按比例减免，0/缺省为双边足额。
     ///
     /// 跨期套利在交易所享受大边保证金，回测不计优惠会低估资金效率与收益率。
@@ -52,8 +62,11 @@ pub struct BacktestRequest {
     #[serde(default)]
     pub margin_discount: Option<f64>,
     /// 传给脚本策略的参数覆盖（也会覆盖双均线参数）。
+    ///
+    /// 数字参数参与归一化与扫参，文本参数（合约代码、方向）原样透传给脚本。
     #[serde(default)]
-    pub params: HashMap<String, f64>,
+    #[ts(type = "Record<string, number | string>")]
+    pub params: HashMap<String, ParamValue>,
     /// 是否使用 tick 级回测：读取 `ticks/` 落盘数据逐 tick 回放，
     /// 在 bar 边界（按 `period` 折算秒数）合成 K 线驱动 on_bar，tick 之间驱动 on_tick。
     #[serde(default)]
@@ -232,9 +245,10 @@ pub struct StrategyInstanceSpec {
     /// 该实例交易的合约；必须都在会话订阅清单内，否则收不到行情。
     #[serde(default)]
     pub instruments: Vec<String>,
-    /// 传给策略的参数覆盖。
+    /// 传给策略的参数覆盖；数字参数参与扫参，文本参数原样透传给脚本。
     #[serde(default)]
-    pub params: HashMap<String, f64>,
+    #[ts(type = "Record<string, number | string>")]
+    pub params: HashMap<String, ParamValue>,
     /// 是否参与事件驱动；出错自动停用后可重新启用。
     #[serde(default = "default_enabled")]
     pub enabled: bool,
@@ -408,6 +422,13 @@ pub struct OptimizeRequest {
     /// 后段做样本外验证，并用样本外表现排序。
     #[serde(default)]
     pub split: Option<f64>,
+    /// walk-forward 折数：缺省 1（等价于旧的一刀切 split）。
+    ///
+    /// >1 时走锚定多折：样本内从历史起点逐步扩张，剩余的样本外区间等分成
+    /// 若干折，每折单独验证并聚合，能看出参数在「不同时间段」是否都成立。
+    #[serde(default)]
+    #[ts(optional)]
+    pub folds: Option<usize>,
     /// 优化方式：`grid`（默认，网格全扫）或 `random`（随机搜索，按各参数轴
     /// 的候选值区间均匀采样，确定性可复现）。
     #[serde(default)]
@@ -478,8 +499,8 @@ pub struct SinaUpdate {
 /// 东财合约清单条目。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ContractRow {
-    pub exchange: String,
-    pub code: String,
+    /// 合约标识（`交易所.合约`，如 `SHFE.rb2601`）。
+    pub instrument: String,
     pub name: String,
 }
 
@@ -488,6 +509,8 @@ pub struct ContractRow {
 pub struct DatasetDetail {
     pub dataset: String,
     pub instrument: String,
+    /// 合约名称（品种中文名，取自合约规格；未知时为空串）。
+    pub name: String,
     pub period: String,
     pub bars: usize,
     pub trading_days: usize,
@@ -507,6 +530,8 @@ pub struct DatasetReadiness {
     /// 数据集标识 `<instrument>/<period>`。
     pub dataset: String,
     pub instrument: String,
+    /// 合约名称（品种中文名，取自合约规格；未知时为空串）。
+    pub name: String,
     /// 请求周期（可能是合成周期）。
     pub period: String,
     /// 实际读取的落盘周期：1m / 1d。
@@ -633,6 +658,107 @@ pub struct StoreQualityReport {
     pub errors: usize,
     /// 全部数据集的警告条数合计。
     pub warnings: usize,
+}
+
+/// 数据审计拍到的可疑数据集：只做标记，不删除任何数据。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DataAuditSuspect {
+    /// 数据集标识 `<instrument>/<period>`。
+    pub dataset: String,
+    pub instrument: String,
+    pub period: String,
+    pub bars: usize,
+    pub trading_days: usize,
+    pub errors: usize,
+    pub warnings: usize,
+    /// 命中的问题码。
+    pub codes: Vec<String>,
+    /// 问题详情（人类可读，已截断）。
+    pub issues: Vec<String>,
+    /// 可疑区间（按该数据集在请求区间内的实际覆盖）。
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// tick 覆盖率：每合约一行，用来判断能否用 tick 回放。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TickCoverage {
+    pub instrument: String,
+    /// 1m K 线覆盖的交易日数。
+    pub bar_days: usize,
+    /// tick 覆盖的交易日数。
+    pub tick_days: usize,
+    /// 有 K 线但没有 tick 的交易日数：能回放 bar，不能回放 tick。
+    pub bar_without_tick: usize,
+    /// 无 K 线有 tick 的交易日：可由 tick 合成，直接 bar 回放会缺数据。
+    pub tick_without_bar: Vec<String>,
+    /// 区间内既无 K 线也无 tick 的工作日：完全缺数据。
+    pub empty_days: Vec<String>,
+}
+
+/// 数据审计报告。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DataAuditReport {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// 已审计的数据集数。
+    pub scanned: usize,
+    /// 读取失败被跳过的数据集数。
+    pub skipped: usize,
+    /// 可疑数据集清单（写入旁路清单，供回测前置提示）。
+    pub suspects: Vec<DataAuditSuspect>,
+    /// tick 覆盖率。
+    pub coverage: Vec<TickCoverage>,
+    /// 旁路清单落盘路径。
+    pub manifest: Option<String>,
+    pub messages: Vec<String>,
+}
+
+/// 可疑数据清理结果；`dry_run` 为 true 时只统计不删除。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuditCleanReport {
+    pub dry_run: bool,
+    pub datasets: usize,
+    pub bars_removed: usize,
+    /// 逐数据集处理摘要。
+    pub items: Vec<String>,
+}
+
+/// 批量 CSV 导入的单个文件目标（命令层从多选文件解析出合约/周期）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CsvImportItem {
+    pub instrument: String,
+    pub period: String,
+    pub path: String,
+}
+
+/// 批量 CSV 导入的单个文件结果。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ImportFileResult {
+    /// 源文件绝对路径。
+    pub path: String,
+    /// 目标数据集 `<instrument>/<period>`。
+    pub dataset: String,
+    /// 是否导入成功。
+    pub ok: bool,
+    /// 成功时写入的 K 线数量。
+    pub bars: usize,
+    /// 失败原因；成功时为空。
+    pub error: Option<String>,
+}
+
+/// 批量 CSV 导入汇总：单个文件失败不中断其余文件。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+pub struct BatchImportReport {
+    pub files: Vec<ImportFileResult>,
+    /// 成功导入的文件数。
+    pub succeeded: usize,
+    /// 失败的文件数。
+    pub failed: usize,
+    /// 成功写入的 K 线合计。
+    pub bars: usize,
+    /// 任务是否被取消（取消后剩余文件不再处理）。
+    pub cancelled: bool,
 }
 
 /// 回测概览（给列表页用，不传逐 bar 权益）。

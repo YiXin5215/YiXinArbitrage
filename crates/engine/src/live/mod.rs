@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use yixin_core::{
     Account, Bar, Direction, Event, InstrumentId, Money, Offset, Order, OrderId, OrderRequest,
     OrderRouter, OrderStatus, OrderType, OrderUpdate, Position, Price, Side, SpecSource, Tick,
-    Trade, TradingCalendar, black76_greeks, implied_volatility, years_to_expiry,
+    Timeframe, Trade, TradingCalendar, black76_greeks, implied_volatility, years_to_expiry,
 };
 use yixin_risk::{
     MonitorInput, MonitorLimits, RiskAlert, RiskContext, RiskEngine, RiskLimits, RiskMonitor,
@@ -68,6 +68,11 @@ pub struct LiveConfig {
     pub groups: Vec<yixin_risk::GroupBudget>,
     /// 运行指标计数器；`None` 表示不采集（CLI/测试）。
     pub counters: Option<Arc<yixin_core::RuntimeCounters>>,
+    /// 本会话驱动策略的 K 线周期（来自 `SessionRequest.period`）。
+    ///
+    /// 引擎据此丢弃非本会话周期的事件：多周期合成后同一合约可能同时闭合
+    /// 1m 与 5m，若都扇出给实例，策略会在一根 5m 里被调用 5 次。
+    pub bar_period: yixin_core::Timeframe,
 }
 
 impl Default for LiveConfig {
@@ -86,6 +91,7 @@ impl Default for LiveConfig {
             sectors: HashMap::new(),
             groups: Vec::new(),
             counters: None,
+            bar_period: yixin_core::Timeframe::M1,
         }
     }
 }
@@ -247,6 +253,8 @@ pub struct StrategySlot {
     /// 策略生效参数快照：`on_init` 后从 [`Strategy::params`] 取，
     /// 脚本策略含脚本默认值与覆盖合并后的结果。
     params: BTreeMap<String, f64>,
+    /// 本实例订阅的合约：空集合表示接收全部行情（CLI/单实例场景）。
+    instruments: HashSet<InstrumentId>,
 }
 
 impl StrategySlot {
@@ -271,7 +279,27 @@ impl StrategySlot {
             commission: Money::ZERO,
             last_active: None,
             params: BTreeMap::new(),
+            instruments: HashSet::new(),
         }
+    }
+
+    /// 限定实例订阅的合约：行情/回报之外的事件只投递给相关实例。
+    ///
+    /// 多实例共享一个会话时，把 A 合约的 bar 发给 B 合约的实例会让 B 用错价格
+    /// 定价、错合约下单；这里在入口处过滤，策略侧无需自己判断。
+    pub fn with_instruments(mut self, instruments: impl IntoIterator<Item = InstrumentId>) -> Self {
+        self.instruments = instruments.into_iter().collect();
+        self
+    }
+
+    /// 本实例是否关注该合约；未声明订阅集合时接收全部。
+    pub fn accepts(&self, instrument: &InstrumentId) -> bool {
+        self.instruments.is_empty() || self.instruments.contains(instrument)
+    }
+
+    /// 实例订阅的合约集合（用于快照与日志）。
+    pub fn instruments(&self) -> &HashSet<InstrumentId> {
+        &self.instruments
     }
 }
 
@@ -1124,7 +1152,7 @@ mod tests {
         let cfg = LiveConfig {
             groups: vec![yixin_risk::GroupBudget {
                 name: "黑色".into(),
-                instruments: vec!["rb".into()],
+                instruments: vec!["SHFE.rb".into()],
                 // 预算极低：任何一手持仓都会越界。
                 max_margin_pct: 0.001,
                 max_gross_leverage: 0.0,

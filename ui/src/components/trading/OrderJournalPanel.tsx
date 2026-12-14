@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import { errorText, num, yuan } from "../../format";
+import { useInstrumentNames } from "../../instrumentNames";
 import type { InstrumentSpec, JournalArchive, OrderEvent, Trade } from "../../types";
 import { Empty, ErrorBanner, Tabs } from "../../ui";
 import { priceDigits } from "../../watchlist";
@@ -50,6 +51,7 @@ export function OrderJournalPanel({
   const [error, setError] = useState("");
 
   const specOf = useMemo(() => new Map(instruments.map((s) => [s.id, s])), [instruments]);
+  const { labelOf } = useInstrumentNames();
 
   const refreshIndex = useCallback(async () => {
     setBusy(true);
@@ -258,7 +260,7 @@ export function OrderJournalPanel({
                       <td className="mono" title={`委托单号 ${t.order_id}`}>
                         {t.id.trim()}
                       </td>
-                      <td className="mono">{t.instrument}</td>
+                      <td className="mono">{labelOf(t.instrument)}</td>
                       <td>{DIR_TEXT[t.direction] ?? t.direction}</td>
                       <td>{offsetText[t.offset] ?? t.offset}</td>
                       <td className="mono">{priceText(t.price, t.instrument)}</td>
@@ -318,7 +320,7 @@ export function OrderJournalPanel({
                       <td className="mono" title={`本地单号 ${e.order_id}`}>
                         {e.order_ref || e.order_id}
                       </td>
-                      <td className="mono">{e.instrument}</td>
+                      <td className="mono">{labelOf(e.instrument)}</td>
                       <td>{DIR_TEXT[e.direction] ?? e.direction}</td>
                       <td>{offsetText[e.offset] ?? e.offset}</td>
                       <td>{TYPE_TEXT[e.order_type] ?? e.order_type}</td>

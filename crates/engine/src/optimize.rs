@@ -70,6 +70,71 @@ impl ParamGrid {
     }
 }
 
+/// walk-forward 单折的结果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct FoldResult {
+    /// 折序号（0 起）。
+    pub index: usize,
+    /// 该折样本内 bar/tick 数。
+    pub is_bars: usize,
+    /// 该折样本外 bar/tick 数。
+    pub oos_bars: usize,
+    /// 样本内指标。
+    pub metrics: Metrics,
+    /// 样本外指标。
+    pub oos_metrics: Metrics,
+}
+
+/// 一折 walk-forward 的切片边界（下标左闭右开）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldWindow {
+    /// 样本内起点（锚定口径恒为 0）。
+    pub is_start: usize,
+    pub is_end: usize,
+    pub oos_start: usize,
+    pub oos_end: usize,
+}
+
+/// 生成多折 walk-forward 的切片边界（锚定/扩张窗口口径）。
+///
+/// 第 i 折的样本内固定为 `[0, is_end)`（用全部历史训练），样本外是紧随其后
+/// 的等长一段。相比滚动窗口，锚定口径不会因为「旧数据被丢弃」而让各折的
+/// 参数含义漂移，代价是早期折的样本内较短。
+///
+/// `split` 是**首折**的样本内比例，剩余数据按 `folds` 等分给各折样本外。
+pub fn walk_forward_folds(total: usize, split: f64, folds: usize) -> Vec<FoldWindow> {
+    let k = folds.max(1);
+    if total < 2 {
+        return Vec::new();
+    }
+    let first_is = ((total as f64 * split).round() as usize).clamp(1, total - 1);
+    let rest = total - first_is;
+    if k == 1 {
+        return vec![FoldWindow {
+            is_start: 0,
+            is_end: first_is,
+            oos_start: first_is,
+            oos_end: total,
+        }];
+    }
+    let oos_len = rest / k;
+    if oos_len == 0 {
+        return Vec::new();
+    }
+    (0..k)
+        .map(|i| {
+            let is_end = first_is + i * oos_len;
+            let oos_end = if i + 1 == k { total } else { is_end + oos_len };
+            FoldWindow {
+                is_start: 0,
+                is_end,
+                oos_start: is_end,
+                oos_end,
+            }
+        })
+        .collect()
+}
+
 /// 单个参数组合的结果。
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct OptResult {
@@ -80,6 +145,9 @@ pub struct OptResult {
     /// 样本外指标：仅 walk-forward 模式存在。
     #[serde(default)]
     pub oos_metrics: Option<Metrics>,
+    /// 逐折明细：仅多折 walk-forward 时非空，供报告/前端核对每折表现。
+    #[serde(default)]
+    pub folds: Vec<FoldResult>,
 }
 
 impl OptResult {
@@ -112,6 +180,7 @@ where
             params: params.clone(),
             metrics,
             oos_metrics: None,
+            folds: Vec::new(),
         })
     })
 }
@@ -204,6 +273,7 @@ where
             params: params.clone(),
             metrics,
             oos_metrics: None,
+            folds: Vec::new(),
         })
     })
 }
@@ -318,6 +388,7 @@ where
             params: params.clone(),
             metrics,
             oos_metrics: None,
+            folds: Vec::new(),
         })
     })
 }
@@ -598,16 +669,19 @@ mod tests {
             params: HashMap::new(),
             metrics: metrics_with(Some(2.0), Some(9.0), 100.0),
             oos_metrics: None,
+            folds: Vec::new(),
         };
         let b = OptResult {
             params: HashMap::new(),
             metrics: metrics_with(None, Some(1.5), 50.0),
             oos_metrics: None,
+            folds: Vec::new(),
         };
         let c = OptResult {
             params: HashMap::new(),
             metrics: metrics_with(None, None, 30.0),
             oos_metrics: None,
+            folds: Vec::new(),
         };
         assert_eq!(a.score(), 2.0);
         assert_eq!(b.score(), 1.5);
@@ -620,6 +694,7 @@ mod tests {
             params: HashMap::new(),
             metrics: metrics_with(Some(9.0), None, 100.0),
             oos_metrics: Some(metrics_with(Some(1.2), None, 10.0)),
+            folds: Vec::new(),
         };
         assert_eq!(r.score(), 1.2);
     }
@@ -632,6 +707,7 @@ mod tests {
                 params: p.clone(),
                 metrics: metrics_with(Some(1.0), None, 0.0),
                 oos_metrics: Some(metrics_with(Some(p["fast"]), None, 0.0)),
+                folds: Vec::new(),
             })
         });
         assert_eq!(results.len(), 2);
@@ -640,6 +716,37 @@ mod tests {
     }
 
     /* ------------------------- 随机搜索 ------------------------- */
+
+    #[test]
+    fn walk_forward_folds_are_anchored_and_contiguous() {
+        // 4 折：首折样本内 50 根，剩余 50 根等分给 4 段样本外（12/12/12/14）。
+        let f = walk_forward_folds(100, 0.5, 4);
+        assert_eq!(f.len(), 4);
+        assert_eq!(f[0].is_start, 0);
+        assert_eq!(f[0].is_end, 50);
+        assert_eq!((f[0].oos_start, f[0].oos_end), (50, 62));
+        assert_eq!(f[3].is_end, 86);
+        assert_eq!(f[3].oos_end, 100, "末折吃掉除不尽的余数，样本外不许丢数据");
+        for (i, w) in f.iter().enumerate() {
+            assert_eq!(w.is_end, w.oos_start, "样本内与样本外必须首尾相接");
+            assert!(w.oos_end > w.oos_start, "每折样本外不能为空");
+            assert_eq!(w.is_start, 0, "锚定口径：样本内始终从历史起点开始");
+            if i > 0 {
+                assert_eq!(w.is_end, f[i - 1].oos_end, "相邻折必须连续");
+            }
+        }
+
+        // 单折等价于旧的 split 一刀切。
+        let one = walk_forward_folds(10, 0.7, 1);
+        assert_eq!(one.len(), 1);
+        assert_eq!(
+            (one[0].is_end, one[0].oos_start, one[0].oos_end),
+            (7, 7, 10)
+        );
+
+        // 数据不足以切出所要求的折数时返回空，由调用方退回单折。
+        assert!(walk_forward_folds(3, 0.5, 4).is_empty());
+    }
 
     #[test]
     fn random_search_is_deterministic_and_in_range() {
@@ -724,16 +831,19 @@ mod tests {
                 params: HashMap::from([("fast".to_string(), 1.0)]),
                 metrics: metrics_with(Some(f64::NAN), None, 0.0),
                 oos_metrics: None,
+                folds: Vec::new(),
             },
             OptResult {
                 params: HashMap::new(), // 没有该参数 → 跳过
                 metrics: metrics_with(Some(5.0), None, 0.0),
                 oos_metrics: None,
+                folds: Vec::new(),
             },
             OptResult {
                 params: HashMap::from([("fast".to_string(), 2.0)]),
                 metrics: metrics_with(Some(3.0), None, 0.0),
                 oos_metrics: None,
+                folds: Vec::new(),
             },
         ];
         let sens = sensitivity(&results, &grid);

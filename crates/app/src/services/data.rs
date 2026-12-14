@@ -10,9 +10,11 @@
 //! | [`query`] | K 线读取与周期合成 |
 //! | [`continuous`] | 主力连续拼接 |
 //! | [`tick`] | tick 落盘统计与查询 |
+//! | [`audit`] | 历史数据审计与可疑数据旁路清单 |
 //! | [`readiness`] | 数据就绪度预检 |
 //! | [`hub`] | [`DataHub`] 全局数据中枢 |
 
+mod audit;
 mod continuous;
 mod export;
 mod hub;
@@ -26,6 +28,7 @@ pub use hub::DataHub;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::NaiveDate;
 use yixin_core::{Bar, InstrumentId, TradingCalendar};
@@ -34,6 +37,40 @@ use yixin_data::{BarStore, DataError, InstrumentSpecs};
 use crate::config::{AppConfig, load_calendar};
 use crate::error::{AppError, AppResult};
 use crate::paths::AppPaths;
+
+/// 后台数据任务的控制句柄：取消标志 + 进度回调。
+///
+/// 命令层注入后，导入/巡检在逐文件、逐数据集处理前调用 [`Self::check_cancel`]，
+/// 每处理完一项调用 [`Self::progress`]。回调内部负责按时间节流，
+/// 服务层因此可以逐项上报而不必关心事件风暴。
+#[derive(Clone)]
+pub struct DataTaskControl {
+    /// 取消标志：命令层的 `cancel_data_task` 置位，任务在下一项前中止。
+    pub cancel: Arc<AtomicBool>,
+    /// 进度回调：`(已完成, 总数, 当前数据集/文件, 失败数)`。
+    pub progress: Arc<dyn Fn(usize, usize, String, usize) + Send + Sync>,
+}
+
+impl DataTaskControl {
+    /// 是否已取消。
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// 命中取消时返回统一的取消错误，供循环直接 `?` 上抛。
+    pub fn check_cancel(&self) -> AppResult<()> {
+        if self.cancelled() {
+            Err(AppError::Invalid("任务已取消".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 上报一次进度。
+    pub fn progress(&self, done: usize, total: usize, current: impl Into<String>, failed: usize) {
+        (self.progress)(done, total, current.into(), failed);
+    }
+}
 
 /* ------------------------------ 数据 ------------------------------ */
 
@@ -68,6 +105,17 @@ impl DataService {
 
     pub fn store(&self) -> BarStore {
         BarStore::new(self.data_root.clone())
+    }
+
+    /// 合约名称：合约规格里的品种中文名，未知合约返回空串。
+    ///
+    /// 名称统一由行情数据模块提供，前端展示合约时一律用它，避免各处
+    /// 自行拼接或显示裸代码。
+    pub(crate) fn instrument_name(&self, id: &InstrumentId) -> String {
+        self.specs
+            .get(id)
+            .map(|spec| spec.name.clone())
+            .unwrap_or_default()
     }
 
     pub fn paths(&self) -> &AppPaths {
@@ -169,7 +217,7 @@ mod tests {
         assert_eq!(report.skipped, 1, "损坏数据集应被跳过");
         assert_eq!(report.items.len(), 1);
         assert!(report.errors > 0, "非法 OHLC 应计为错误");
-        assert_eq!(report.items[0].dataset, "rb/1d");
+        assert_eq!(report.items[0].dataset, "SHFE.rb/1d");
         assert!(report.items[0].first_issue.is_some());
 
         // 空库返回空报告而非报错。
@@ -208,18 +256,18 @@ mod tests {
 
         let infos = service.dataset_infos().unwrap();
         assert_eq!(infos.len(), 1);
-        assert_eq!(infos[0].dataset, "rb/1d");
+        assert_eq!(infos[0].dataset, "SHFE.rb/1d");
         assert_eq!(infos[0].bars, 1);
         assert!(infos[0].bytes > 0);
         assert!(infos[0].gaps.is_empty());
 
         let preview = service
-            .delete_range("rb", "1d", Some(day), Some(day), true)
+            .delete_range("SHFE.rb", "1d", Some(day), Some(day), true)
             .unwrap();
         assert_eq!(preview.bars_removed, 1);
         assert_eq!(service.dataset_infos().unwrap()[0].bars, 1);
 
-        service.delete_dataset("rb", "1d").unwrap();
+        service.delete_dataset("SHFE.rb", "1d").unwrap();
         assert!(service.dataset_infos().unwrap().is_empty());
     }
 
@@ -522,7 +570,7 @@ mod tests {
         let rows = service.tick_overview().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].day, "2026-11-13");
-        assert_eq!(rows[0].instrument, "rb2601");
+        assert_eq!(rows[0].instrument, "SHFE.rb2601");
         assert_eq!(rows[0].ticks, 1);
         assert!(rows[0].bytes > 0);
     }
@@ -546,7 +594,7 @@ mod tests {
         std::fs::write(legacy.join("2026.parquet"), b"legacy").unwrap();
 
         let removed = service.cleanup_legacy_periods().unwrap();
-        assert_eq!(removed, vec!["rb/30m".to_string()]);
+        assert_eq!(removed, vec!["SHFE.rb/30m".to_string()]);
         assert!(!legacy.exists());
         assert!(service.store().dir_for(&id, "1d").exists());
         assert!(service.cleanup_legacy_periods().unwrap().is_empty());

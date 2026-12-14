@@ -655,13 +655,19 @@ export const SpreadPlot = memo(function SpreadPlot({
             <button
               key={r}
               className={activeRange === r ? "active" : ""}
+              aria-pressed={activeRange === r}
               onClick={() => pickRange(r)}
               title={`只显示最近 ${r} 个对齐样本`}
             >
               {r}
             </button>
           ))}
-          <button className={activeRange === null ? "active" : ""} onClick={() => pickRange(total)}>
+          <button
+            className={activeRange === null ? "active" : ""}
+            aria-pressed={activeRange === null}
+            onClick={() => pickRange(total)}
+            title={`显示全部 ${total} 个对齐样本`}
+          >
             全部
           </button>
         </div>
