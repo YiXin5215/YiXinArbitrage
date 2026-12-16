@@ -37,6 +37,7 @@ impl LiveEngine {
             trade_count: 0,
             trade_log: Vec::new(),
             last_reject: None,
+            last_reject_instrument: None,
             equity_curve: Vec::new(),
             attribution: HashMap::new(),
             gateway_costs: None,
@@ -315,6 +316,21 @@ impl LiveEngine {
             .get(&update.order_id)
             .map(|o| o.filled_qty)
             .unwrap_or(0);
+        // 本地撤单是乐观置终态的：柜台异步拒撤时订单并未撤掉，
+        // 需要回滚已计入的撤单笔数并把状态恢复为柜台给出值。
+        let was_canceled = self
+            .orders
+            .get(&update.order_id)
+            .is_some_and(|o| o.status == OrderStatus::Canceled);
+        if update.cancel_rejected && was_canceled {
+            if let Some(instrument) = self
+                .orders
+                .get(&update.order_id)
+                .map(|o| o.request.instrument.clone())
+            {
+                self.note_broker_cancel_reject(&instrument, update.ts);
+            }
+        }
 
         if let Some(order) = self.orders.get_mut(&update.order_id) {
             order.status = update.status;

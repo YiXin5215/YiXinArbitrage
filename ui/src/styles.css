@@ -1628,6 +1628,11 @@ tbody tr.group-row:hover td {
   background: var(--success-bg);
 }
 
+.desk-flash.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
 /* 交易台自选：左列跟随图表高度，列表内部滚动 */
 .trade-watch {
   display: flex;

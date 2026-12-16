@@ -14,7 +14,7 @@ fn main() {
     let state = AppState::new(Arc::new(registry), Product::ARBITRAGE);
     yixinarbitrage::init(&state);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(state)
         .setup(|app| {
             let state = app.state::<AppState>();
@@ -22,6 +22,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(yixinarbitrage::handler())
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Tauri 启动失败");
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            yixinarbitrage::on_exit(handle);
+        }
+    });
 }

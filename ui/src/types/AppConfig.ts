@@ -52,7 +52,7 @@ monitor: MonitorLimits,
  */
 notify: NotifyConfig, 
 /**
- * 组合预算组：组内实例共享保证金/名义敞口预算，超限停止开仓。
+ * 组合预算组：组内实例共享保证金/名义敞口预算，超限暂停新报单。
  */
 groups: Array<GroupBudget>, 
 /**

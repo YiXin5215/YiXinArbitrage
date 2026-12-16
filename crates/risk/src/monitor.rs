@@ -1,7 +1,7 @@
 //! 独立实时风控监控。
 //!
 //! 与策略代码、下单校验完全解耦：按账户快照周期评估「保证金占用率 / 总名义
-//! 敞口 / 品种集中度 / 日内亏损」，产生分级告警；危险级别可让引擎停止开仓。
+//! 敞口 / 品种集中度 / 日内亏损」，产生分级告警；危险级别可让引擎暂停新报单。
 //!
 //! 告警按 `AlertCode` 去重并带冷却时间，避免同一风险每根 bar 刷屏。
 
@@ -40,7 +40,7 @@ pub enum AlertCode {
     DuplicateOrderWarning,
     /// 单板块保证金占比过高（风险未分散）。
     SectorConcentrationHigh,
-    /// 组内保证金占用超过预算（组合风控，命中后停止开仓）。
+    /// 组内保证金占用超过预算（组合风控，命中后暂停新报单）。
     GroupMarginHigh,
     /// 组内名义敞口超过预算。
     GroupExposureHigh,
@@ -58,11 +58,11 @@ pub struct RiskAlert {
 /// 实时风控监控阈值（全部可在 `config/app.toml` 的 `[monitor]` 段覆盖）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct MonitorLimits {
-    /// 总开关；关闭后不产生任何告警，也不触发停止开仓。
+    /// 总开关；关闭后不产生任何告警，也不触发暂停新报单。
     pub enabled: bool,
     /// 保证金占用率预警阈值（0~1，如 0.6 = 60%）。
     pub margin_usage_warn_pct: f64,
-    /// 保证金占用率危险阈值；触发后停止开仓。
+    /// 保证金占用率危险阈值；触发后暂停新报单。
     pub margin_usage_critical_pct: f64,
     /// 日内亏损预警比例（相对 `risk.max_daily_loss`，如 0.5 = 用到一半时预警）。
     pub daily_loss_warn_pct: f64,
@@ -89,6 +89,49 @@ impl Default for MonitorLimits {
             max_sector_margin_pct: 0.0,
             cooldown_secs: 300,
         }
+    }
+}
+
+impl MonitorLimits {
+    /// 校验阈值合法性：`NaN`/负数比例会让告警判据恒为假，等于关掉监控。
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, pct) in [
+            ("monitor.margin_usage_warn_pct", self.margin_usage_warn_pct),
+            (
+                "monitor.margin_usage_critical_pct",
+                self.margin_usage_critical_pct,
+            ),
+            ("monitor.daily_loss_warn_pct", self.daily_loss_warn_pct),
+        ] {
+            if !pct.is_finite() || !(0.0..=1.0).contains(&pct) {
+                return Err(format!("{name} 必须是 0~1 之间的有限数，当前 {pct}"));
+            }
+        }
+        for (name, v) in [
+            ("monitor.max_gross_leverage", self.max_gross_leverage),
+            (
+                "monitor.max_product_margin_pct",
+                self.max_product_margin_pct,
+            ),
+            ("monitor.max_sector_margin_pct", self.max_sector_margin_pct),
+        ] {
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("{name} 必须是有限的非负数，当前 {v}"));
+            }
+        }
+        if self.enabled && self.margin_usage_warn_pct > self.margin_usage_critical_pct {
+            return Err(format!(
+                "monitor.margin_usage_warn_pct（{}）不能大于 margin_usage_critical_pct（{}），否则预警永远不会先于危险阈值触发",
+                self.margin_usage_warn_pct, self.margin_usage_critical_pct
+            ));
+        }
+        if self.cooldown_secs < 0 {
+            return Err(format!(
+                "monitor.cooldown_secs 不能为负数，当前 {}",
+                self.cooldown_secs
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -178,7 +221,7 @@ impl RiskMonitor {
                     AlertCode::MarginUsageCritical,
                     input.now,
                     format!(
-                        "保证金占用率 {:.1}% 达到危险阈值 {:.0}%，已停止开仓",
+                        "保证金占用率 {:.1}% 达到危险阈值 {:.0}%，已暂停新报单",
                         usage * 100.0,
                         critical * 100.0
                     ),
@@ -333,7 +376,7 @@ impl RiskMonitor {
 
     /// 组级评估：一组实例共享名义敞口/保证金预算，超限产生组级告警。
     ///
-    /// 组内保证金超限记为 Critical（引擎据此停止开仓）；名义敞口超限为 Warning。
+    /// 组内保证金超限记为 Critical（引擎据此暂停新报单）；名义敞口超限为 Warning。
     /// 与账户级评估共用同一套冷却去重。
     pub fn evaluate_groups(
         &mut self,
@@ -355,7 +398,7 @@ impl RiskMonitor {
                         AlertCode::GroupMarginHigh,
                         now,
                         format!(
-                            "组合「{}」保证金占用 {:.1}% 超过预算 {:.0}%，已停止开仓",
+                            "组合「{}」保证金占用 {:.1}% 超过预算 {:.0}%，已暂停新报单",
                             g.name,
                             usage * 100.0,
                             g.max_margin_pct * 100.0
@@ -389,7 +432,7 @@ impl RiskMonitor {
         fired
     }
 
-    /// 本次评估是否出现组级预算越界（供引擎停止开仓）。
+    /// 本次评估是否出现组级预算越界（供引擎暂停新报单）。
     pub fn has_group_breach(alerts: &[RiskAlert]) -> bool {
         alerts.iter().any(|a| {
             matches!(
@@ -399,7 +442,7 @@ impl RiskMonitor {
         })
     }
 
-    /// 本次评估是否出现危险级保证金属性告警（供引擎停止开仓）。
+    /// 本次评估是否出现危险级保证金属性告警（供引擎暂停新报单）。
     pub fn has_margin_critical(alerts: &[RiskAlert]) -> bool {
         alerts
             .iter()

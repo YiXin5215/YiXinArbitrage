@@ -34,6 +34,7 @@ import type {
   MarketQuote,
   MarketView,
   Position,
+  RiskAlert,
   StrategyInfo,
   StrategyInstanceSpec,
   SystemHealth,
@@ -85,6 +86,7 @@ export default function DeskPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [toast, setToast] = useState<RiskAlert | null>(null);
   const [bottom, setBottom] = useState<BottomTab>("positions");
   const [picked, setPicked] = useState<{ value: number; nonce: number } | null>(null);
   const [interval, setIntervalMs] = useState(60);
@@ -315,8 +317,8 @@ export default function DeskPage({
     );
   }, [isCtp, running, ctpReady, gateway?.trading_day]);
 
-  // 停止收尾期间会话仍在后端，但不再允许下单。
-  const canTrade = running && !stopping && (!isCtp || ctpReady);
+  // 停止收尾期间会话仍在后端，但不再允许下单；熔断期间只允许撤单。
+  const canTrade = running && !stopping && !(snap?.halted ?? false) && (!isCtp || ctpReady);
   const fromGateway = Boolean(isCtp && gateway?.logged_in);
   const accountView = fromGateway ? gateway?.account : snap?.account;
   const positions: Position[] = fromGateway ? (gateway?.positions ?? []) : (snap?.positions ?? []);
@@ -395,11 +397,11 @@ export default function DeskPage({
     }
   };
 
-  /** 急停：撤掉全部活动委托并停止开仓，会话继续运行（便于继续盯盘）。 */
+  /** 急停：撤掉全部活动委托并暂停全部新报单，会话继续运行（便于继续盯盘）。 */
   const emergencyStop = async () => {
     const ok = await confirmAction({
       title: "紧急撤单",
-      message: "立即撤销全部活动委托并停止开仓？\n持仓不会被平掉，需要时请另行平仓。",
+      message: "立即撤销全部活动委托并暂停新报单？\n持仓不会被平掉，需要时请另行平仓。",
       confirmText: "立即撤单",
       danger: true,
     });
@@ -650,6 +652,16 @@ export default function DeskPage({
 
   const periods = feed.periods.length > 0 ? feed.periods : ["1d"];
   const lastPrices = snap?.last_prices ?? {};
+  // 新告警到达时弹出 10 秒提示条：页面告警列表之外再给一次醒目提示。
+  const latestAlert =
+    snap?.alerts && snap.alerts.length > 0 ? snap.alerts[snap.alerts.length - 1] : null;
+  useEffect(() => {
+    if (!latestAlert) return;
+    if (latestAlert.level !== "warning" && latestAlert.level !== "critical") return;
+    setToast(latestAlert);
+    const timer = window.setTimeout(() => setToast(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [latestAlert?.ts, latestAlert?.message, latestAlert?.level]);
 
   return (
     <div className="desk">
@@ -680,6 +692,17 @@ export default function DeskPage({
         </div>
       )}
 
+      {toast && (
+        <div className={`desk-flash ${toast.level === "critical" ? "error" : "warn"}`} role="alert">
+          <span>
+            【{toast.level === "critical" ? "风控危险" : "风控预警"}】{toast.message}
+          </span>
+          <button className="icon-btn" onClick={() => setToast(null)} aria-label="关闭告警">
+            <Icon name="close" size={13} />
+          </button>
+        </div>
+      )}
+
       <div className="session-bar">
         <span className={`session-badge ${running ? "on" : ""}`}>
           {running
@@ -701,6 +724,11 @@ export default function DeskPage({
           </span>
         )}
         {isCtp && <GatewayStatus health={gateway?.health} />}
+        {isCtp && gateway?.health?.last_error && gateway.health.state !== "ready" && (
+          <span className="session-hint danger-text" title={gateway.health.last_error}>
+            登录/连接失败：{gateway.health.last_error}
+          </span>
+        )}
         <span className="session-meta">
           标的 <b className="mono">{form.instrument ? labelOf(form.instrument) : "-"}</b>
         </span>
@@ -715,7 +743,7 @@ export default function DeskPage({
         )}
         {snap?.halted && (
           <span className="session-hint danger-text" title={snap.halt_reason ?? ""}>
-            已熔断：{snap.halt_reason ?? "暂停开仓"}
+            已熔断：{snap.halt_reason ?? "暂停交易"}（仅可撤单）
           </span>
         )}
         <span className="session-spacer" />
@@ -723,7 +751,7 @@ export default function DeskPage({
           className="danger small-btn"
           onClick={() => void emergencyStop()}
           disabled={busy || !running}
-          title="撤销全部活动委托并停止开仓（不平仓）"
+          title="撤销全部活动委托并暂停新报单（不平仓）"
         >
           急停
         </button>

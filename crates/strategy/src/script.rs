@@ -2135,12 +2135,15 @@ fn on_trade(ctx, t) {
             last_price: Some(Price(3001)),
             message: None,
             ts: bar.dt,
+            cancel_rejected: false,
         };
         s.on_order(&mut ctx, &update).unwrap();
 
         let trade = Trade {
             id: "T1".to_string(),
             order_id: 7,
+            account: String::new(),
+            order_ref: String::new(),
             instrument: bar.instrument.clone(),
             trading_day: bar.trading_day,
             direction: Direction::Buy,

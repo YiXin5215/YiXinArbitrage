@@ -123,6 +123,8 @@ struct ComplianceCursor {
     last_reject: Option<String>,
     /// 已写盘的柜台拒单号。
     rejected_orders: HashSet<OrderId>,
+    /// 已写盘的柜台拒撤（订单号 + 回报时间）。
+    cancel_rejects: HashSet<(OrderId, chrono::NaiveDateTime)>,
     /// 上次写盘的笔数统计（报单, 撤单）。
     stats_mark: Option<(u32, u32)>,
     /// 上次写笔数统计的时间：限频，避免快照轮询写满日志。
@@ -161,6 +163,10 @@ pub struct TradingService {
     compliance: Option<Mutex<ComplianceJournal>>,
     /// 合规日志增量游标（与 `compliance` 成对使用）。
     compliance_cursor: Mutex<ComplianceCursor>,
+    /// 已回滚过计数的柜台拒单：同一委托只回滚一次。
+    broker_rejects_seen: Mutex<HashSet<OrderId>>,
+    /// 会话启动时刻：只回滚本会话产生、且已被计数的拒单，避免重启后误减。
+    started_at: chrono::NaiveDateTime,
     /// 风控告警 webhook 外发（未配置时为 None）。
     notify: Option<yixin_app::notify::WebhookNotifier>,
     /// 告警外发增量游标：同一告警只外发一次，与合规日志游标互不影响。
@@ -205,6 +211,7 @@ impl TradingService {
         let router: Arc<dyn OrderRouter> = sim.clone();
         let mut engine = LiveEngine::empty(config, specs, router).with_sim(sim);
         guarded("initialize", || Ok(engine.initialize()?))?;
+        engine.set_risk_account("paper");
         Ok(TradingService {
             engine: Mutex::new(engine),
             gateway: None,
@@ -220,6 +227,8 @@ impl TradingService {
             instance_specs: Mutex::new(Vec::new()),
             compliance: None,
             compliance_cursor: Mutex::new(ComplianceCursor::default()),
+            broker_rejects_seen: Mutex::new(HashSet::new()),
+            started_at: chrono::Local::now().naive_local(),
             notify: None,
             notify_cursor: Mutex::new(TailCursor::default()),
             registry: Arc::new(default_registry()),
@@ -262,6 +271,8 @@ impl TradingService {
         let router: Arc<dyn OrderRouter> = gateway.clone();
         let mut engine = LiveEngine::empty(live, specs, router);
         guarded("initialize", || Ok(engine.initialize()?))?;
+        engine.set_risk_account(&account_name);
+        let journal_account = account_name.clone();
         Ok((
             TradingService {
                 engine: Mutex::new(engine),
@@ -270,7 +281,7 @@ impl TradingService {
                 account_name: Some(account_name),
                 journal: journal_dir
                     .clone()
-                    .map(|d| Mutex::new(TradeJournal::new(d))),
+                    .map(|d| Mutex::new(TradeJournal::new(d).with_account(journal_account))),
                 // 委托流水与成交流水同账户目录下的 `journal/` 子目录。
                 order_journal: journal_dir
                     .map(|d| Mutex::new(OrderJournal::new(d.join("journal")))),
@@ -282,6 +293,8 @@ impl TradingService {
                 instance_specs: Mutex::new(Vec::new()),
                 compliance: None,
                 compliance_cursor: Mutex::new(ComplianceCursor::default()),
+                broker_rejects_seen: Mutex::new(HashSet::new()),
+                started_at: chrono::Local::now().naive_local(),
                 notify: None,
                 notify_cursor: Mutex::new(TailCursor::default()),
                 registry: Arc::new(default_registry()),
@@ -493,6 +506,11 @@ impl TradingService {
         self.account_name.as_deref()
     }
 
+    /// 热更新风控阈值：设置页保存后立即生效，无需重建会话。
+    pub fn update_risk_limits(&self, limits: yixin_risk::RiskLimits) -> bool {
+        self.lock().update_risk_limits(limits)
+    }
+
     /// 启动 CTP 网关（认证/登录/结算确认在回调线程内自动完成）。
     pub fn start_gateway(&self) -> AppResult<()> {
         match &self.gateway {
@@ -586,9 +604,9 @@ impl TradingService {
     pub fn on_event(&self, event: Event) -> AppResult<()> {
         let r = guarded("on_event", || Ok(self.lock().on_event(event)?));
         if let Err(AppError::EnginePanic(_)) = &r {
-            // panic 意味着引擎状态可能不一致：持续暂停开仓（平仓仍放行），
+            // panic 意味着引擎状态可能不一致：持续暂停新报单（撤单仍放行），
             // 直到会话重启。原因经 `sync_gateway` 合并进熔断理由，不会被覆盖。
-            let reason = "引擎异常（panic），已暂停开仓，请重启交易会话".to_string();
+            let reason = "引擎异常（panic），已暂停新报单，请重启交易会话".to_string();
             *self.panic_halt.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.clone());
             self.lock().set_gateway_halt(Some(reason));
         }
@@ -608,7 +626,7 @@ impl TradingService {
         Ok(self.lock().modify(id, price)?)
     }
 
-    /// 人工急停：停止开仓并撤掉全部活动委托，不结束会话。
+    /// 人工急停：暂停全部新报单并撤掉全部活动委托，不结束会话。
     /// 返回 `(成功撤单数, 失败撤单数)`。
     pub fn emergency_stop(&self, reason: Option<String>) -> AppResult<(usize, usize)> {
         let reason = reason
@@ -687,11 +705,43 @@ impl TradingService {
             unify_fills(&mut live, td.fills.clone());
         }
         backfill_fill_combo(&mut live);
+        self.rollback_broker_rejects(&live);
         self.persist_positions(&live);
         self.persist_orders(&live);
         self.record_compliance(&live, remote.as_ref());
         self.dispatch_notifications(&live);
         live
+    }
+
+    /// 柜台拒单回滚：本地风控放行、柜台后续拒掉的报单，不计入当日报单笔数。
+    fn rollback_broker_rejects(&self, live: &LiveSnapshot) {
+        let day = live.risk_stats.day;
+        let fresh: Vec<(OrderId, InstrumentId, chrono::NaiveDateTime)> = {
+            let mut seen = self
+                .broker_rejects_seen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            live.orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Rejected)
+                .filter(|o| o.updated_at >= self.started_at)
+                .filter(|o| !seen.contains(&o.id))
+                .filter(|o| day.is_none_or(|d| o.updated_at.date() == d))
+                .map(|o| (o.id, o.request.instrument.clone(), o.updated_at))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .inspect(|(id, _, _)| {
+                    seen.insert(*id);
+                })
+                .collect()
+        };
+        if fresh.is_empty() {
+            return;
+        }
+        let mut engine = self.lock();
+        for (_, instrument, ts) in fresh {
+            engine.note_broker_reject(&instrument, ts);
+        }
     }
 
     /// 把自上次快照以来新出现的风控/柜台事件写入合规日志。
@@ -765,7 +815,7 @@ impl TradingService {
                         kind: ComplianceKind::RiskReject,
                         account: account.clone(),
                         mode: mode.clone(),
-                        instrument: None,
+                        instrument: live.last_reject_instrument.clone(),
                         code: None,
                         source: Some("local_risk".into()),
                         message: reject.clone(),
@@ -804,7 +854,15 @@ impl TradingService {
                     continue;
                 }
                 let raw = order.message.as_deref().unwrap_or("未带错误说明");
+                let (order_source, raw) = crate::compliance::split_order_source(raw);
                 let (code, detail) = crate::compliance::split_ctp_error(raw);
+                let scenario = crate::compliance::ctp_error_scenario(code.as_deref(), &detail);
+                let message = match scenario {
+                    Some(scenario) => {
+                        format!("{scenario}：委托 #{} 被柜台拒绝：{detail}", order.id)
+                    }
+                    None => format!("委托 #{} 被柜台拒绝：{detail}", order.id),
+                };
                 entries.push(ComplianceEntry {
                     ts: order.updated_at,
                     kind: ComplianceKind::OrderRejected,
@@ -812,12 +870,67 @@ impl TradingService {
                     mode: mode.clone(),
                     instrument: Some(order.request.instrument.to_string()),
                     code,
-                    source: Some("ctp".into()),
-                    message: format!("委托 #{} 被柜台拒绝：{detail}", order.id),
+                    source: Some(match order_source.as_deref() {
+                        Some("exchange") => "exchange".to_string(),
+                        Some(_) => "ctp_counter".to_string(),
+                        None => "ctp".to_string(),
+                    }),
+                    message,
                 });
             }
 
-            // 6) 报撤单笔数统计快照：计数有变化且距上次留痕 ≥ 60 秒时记一条。
+            // 6) 柜台异步拒撤（`OnErrRtnOrderAction`）：订单仍在场内，
+            //    单独归类，报告要求能查「撤单失败原因 + 来源 + 错误码」。
+            for order in &live.orders {
+                let Some(raw) = order.message.as_deref() else {
+                    continue;
+                };
+                if !raw.starts_with("撤单被拒") {
+                    continue;
+                }
+                if !cursor.cancel_rejects.insert((order.id, order.updated_at)) {
+                    continue;
+                }
+                let (order_source, raw) = crate::compliance::split_order_source(raw);
+                // 去掉「撤单被拒（」前缀，拆出 `error_id` 与原文。
+                let body = raw.strip_prefix("撤单被拒（").unwrap_or(raw);
+                let (code, detail) = match body.split_once('）') {
+                    Some((head, rest)) => {
+                        let head = head.trim();
+                        let code = (!head.is_empty() && head.chars().all(|c| c.is_ascii_digit()))
+                            .then(|| head.to_string());
+                        let detail = rest
+                            .trim_start_matches(['：', ':', ' '])
+                            .trim_start()
+                            .to_string();
+                        (code, detail)
+                    }
+                    None => crate::compliance::split_ctp_error(body),
+                };
+                let scenario = crate::compliance::ctp_error_scenario(code.as_deref(), &detail);
+                let message = match scenario {
+                    Some(scenario) => {
+                        format!("{scenario}：委托 #{} 撤单被拒：{detail}", order.id)
+                    }
+                    None => format!("委托 #{} 撤单被拒：{detail}", order.id),
+                };
+                entries.push(ComplianceEntry {
+                    ts: order.updated_at,
+                    kind: ComplianceKind::CancelRejected,
+                    account: account.clone(),
+                    mode: mode.clone(),
+                    instrument: Some(order.request.instrument.to_string()),
+                    code,
+                    source: Some(match order_source.as_deref() {
+                        Some("exchange") => "exchange".to_string(),
+                        Some(_) => "ctp_counter".to_string(),
+                        None => "ctp".to_string(),
+                    }),
+                    message,
+                });
+            }
+
+            // 7) 报撤单笔数统计快照：计数有变化且距上次留痕 ≥ 60 秒时记一条。
             //    与快照轮询同源，既满足「监测记录可追溯」，又不会刷爆日志。
             let stats = &live.risk_stats;
             let mark = (stats.orders_today, stats.cancels_today);
@@ -982,6 +1095,8 @@ mod tests {
         Trade {
             id: id.to_string(),
             order_id: 0,
+            account: String::new(),
+            order_ref: String::new(),
             instrument: InstrumentId::new("SHFE", "rb2601"),
             trading_day: chrono::NaiveDate::from_ymd_opt(2026, 1, day.clamp(1, 28))
                 .expect("2026-01-01..28 有效"),
@@ -1014,6 +1129,7 @@ mod tests {
             day_start_equity: equity,
             fills: Vec::new(),
             last_reject: None,
+            last_reject_instrument: None,
             alerts: Vec::new(),
             risk_stats: Default::default(),
             equity_curve: Vec::new(),

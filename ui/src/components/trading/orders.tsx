@@ -15,6 +15,48 @@ const TYPE_TEXT: Record<string, string> = {
   fok: "FOK",
 };
 
+/** 柜台错误场景标签：只做归类提示，原始错误码与原文仍完整展示。 */
+function ctpScenario(text?: string | null): string | null {
+  if (!text) return null;
+  if (text.includes("资金不足") || text.includes("可用资金")) return "资金不足";
+  if (
+    text.includes("持仓不足") ||
+    text.includes("可平") ||
+    text.includes("平仓量") ||
+    text.includes("仓位不足")
+  ) {
+    return "持仓不足";
+  }
+  if (
+    text.includes("非交易") ||
+    text.includes("不在交易时段") ||
+    text.includes("不允许交易") ||
+    text.includes("市场状态") ||
+    text.includes("休市")
+  ) {
+    return "市场状态不允许";
+  }
+  const code =
+    /^(\d+)\s*:/.exec(text)?.[1] ?? /[（(]\s*(\d+)\s*[）)]/.exec(text)?.[1];
+  if (code === "31") return "资金不足";
+  if (code === "32" || code === "33") return "持仓不足";
+  return null;
+}
+
+function RejectMessage({ text }: { text?: string | null }) {
+  // 网关在原文末尾带 `[src:...]` 来源标记，界面只展示原文。
+  const clean = text?.replace(/\s+\[src:[^\]]+\]$/, "") ?? null;
+  const cancelRejected = clean?.startsWith("撤单被拒") ?? false;
+  const scenario = ctpScenario(clean);
+  return (
+    <>
+      {cancelRejected && <span className="tag">撤单被拒</span>}
+      {scenario && <span className="tag">{scenario}</span>}
+      {clean ?? ""}
+    </>
+  );
+}
+
 /** 委托表：状态、成交进度与撤单/改价；传入 `onBatchCancel` 时额外提供批量撤单。 */
 export function OrdersTable({
   orders,
@@ -85,7 +127,7 @@ export function OrdersTable({
             onClick={async () => {
               const ok = await confirmAction({
                 title: "撤销全部委托",
-                message: "撤销全部活动委托？\n不会平持仓，也不停止开仓。",
+                message: "撤销全部活动委托？\n不会平持仓，也不暂停新报单。",
                 confirmText: "全部撤销",
                 danger: true,
               });
@@ -117,6 +159,8 @@ export function OrdersTable({
               </th>
             )}
             <th>单号</th>
+            <th>柜台委托号</th>
+            <th>交易所单号</th>
             <th>时间</th>
             <th>合约</th>
             <th>方向</th>
@@ -134,7 +178,7 @@ export function OrdersTable({
           {win.enabled && win.topPad > 0 && (
             <tr aria-hidden="true">
               <td
-                colSpan={onBatchCancel ? 13 : 12}
+                colSpan={onBatchCancel ? 15 : 14}
                 style={{ height: win.topPad, padding: 0, border: 0 }}
               />
             </tr>
@@ -153,6 +197,8 @@ export function OrdersTable({
                   </td>
                 )}
                 <td>{o.id}</td>
+                <td className="mono muted">{o.order_ref || "-"}</td>
+                <td className="mono muted">{o.order_sys_id ?? "-"}</td>
                 <td className="mono muted">{o.created_at.slice(11)}</td>
                 <td className="mono">{labelOf(o.request.instrument)}</td>
                 <td className={o.request.direction === "buy" ? "up" : "down"}>
@@ -172,7 +218,9 @@ export function OrdersTable({
                 <td>
                   <span className={`status-chip ${o.status}`}>{STATUS_TEXT[o.status] ?? o.status}</span>
                 </td>
-                <td className="muted">{o.message ?? ""}</td>
+                <td className="muted">
+                  <RejectMessage text={o.message} />
+                </td>
                 <td>
                   {editId === o.id ? (
                     <span className="row-actions">
@@ -238,7 +286,7 @@ export function OrdersTable({
           {win.enabled && win.bottomPad > 0 && (
             <tr aria-hidden="true">
               <td
-                colSpan={onBatchCancel ? 13 : 12}
+                colSpan={onBatchCancel ? 15 : 14}
                 style={{ height: win.bottomPad, padding: 0, border: 0 }}
               />
             </tr>

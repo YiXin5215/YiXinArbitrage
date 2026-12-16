@@ -28,7 +28,7 @@ pub enum HaltSource {
     GroupBudget,
     /// 当日亏损达到上限。
     DailyLoss,
-    /// 人工急停（全撤 + 停止开仓）。
+    /// 人工急停（全撤 + 停止新报单）。
     Manual,
 }
 
@@ -46,6 +46,8 @@ pub struct RiskEngine {
     dup_cancels_today: u32,
     /// 重复报单指纹（合约+方向+开平+价格+数量）→ 窗口内出现时刻。
     dup_orders: HashMap<String, VecDeque<chrono::NaiveDateTime>>,
+    /// 统计所属账户：重复指令按账户隔离，报撤计数快照也带账户维度。
+    account: String,
     /// 重复撤单：委托号 → 窗口内撤单请求时刻。
     dup_cancels: HashMap<OrderId, VecDeque<chrono::NaiveDateTime>>,
     /// 分合约当日报撤单计数：合约代码 → (报单笔数, 撤单笔数)。
@@ -80,6 +82,7 @@ impl RiskEngine {
             dup_orders_today: 0,
             dup_cancels_today: 0,
             dup_orders: HashMap::new(),
+            account: String::new(),
             dup_cancels: HashMap::new(),
             instrument_counts: BTreeMap::new(),
             warned_orders: false,
@@ -97,6 +100,20 @@ impl RiskEngine {
 
     pub fn limits(&self) -> &RiskLimits {
         &self.limits
+    }
+
+    /// 绑定账户名：重复指令判定键与统计快照按账户隔离。
+    pub fn set_account(&mut self, account: impl Into<String>) {
+        self.account = account.into();
+    }
+
+    /// 热更新阈值：只影响后续请求，当日累计计数与窗口保持不变。
+    pub fn update_limits(&mut self, limits: RiskLimits) {
+        self.limits = limits;
+        // 阈值变化后重新允许预警：否则上调阈值后可能永远不再提示。
+        self.warned_orders = false;
+        self.warned_cancels = false;
+        self.warned_total = false;
     }
 
     pub fn is_halted(&self) -> bool {
@@ -153,7 +170,7 @@ impl RiskEngine {
             && !self.halt_reasons.contains_key(&HaltSource::DailyLoss)
         {
             let reason = format!(
-                "当日亏损 {:.2} 元达到上限 {:.2} 元，已停止开仓",
+                "当日亏损 {:.2} 元达到上限 {:.2} 元，已暂停新报单",
                 (-day_pnl).yuan(),
                 limit.yuan()
             );
@@ -219,19 +236,60 @@ impl RiskEngine {
             self.orders_window.push_back(ctx.now);
             self.last_order_ts = Some(ctx.now);
             self.count_instrument(&req.instrument.to_string(), true);
-            self.note_duplicate_order(req, ctx.now);
             self.maybe_warn_orders(ctx.now);
             self.maybe_warn_total(ctx.now);
         } else {
             self.rejected_today = self.rejected_today.saturating_add(1);
         }
+        // 重复是行为特征，不因本次被拒而消失：被风控拒掉的重复指令同样计入。
+        self.note_duplicate_order(req, ctx.now);
         result
+    }
+
+    /// 柜台/网关拒单后的计数回滚：报单数只统计柜台受理过的委托，
+    /// 本地风控放行但柜台拒掉的单不计入当日报单。
+    pub fn release_order(&mut self, instrument: &str, now: chrono::NaiveDateTime) {
+        self.orders_today = self.orders_today.saturating_sub(1);
+        if let Some(pos) = self.orders_window.iter().rposition(|t| *t <= now) {
+            self.orders_window.remove(pos);
+        }
+        if let Some((orders, _)) = self.instrument_counts.get_mut(instrument) {
+            *orders = orders.saturating_sub(1);
+        }
+    }
+
+    /// 应急/停止流程的撤单记账：不做频控，只按柜台受理口径计入撤单数。
+    ///
+    /// 急停必须先保证撤单发得出去，不能被撤单频控挡住；但监管口径的
+    /// 报撤单笔数仍需包含这些撤单，因此与 [`Self::check_cancel`] 分离。
+    pub fn note_cancel(&mut self, instrument: &str, now: chrono::NaiveDateTime) {
+        self.cancels_today += 1;
+        self.cancels_window.push_back(now);
+        self.last_cancel_ts = Some(now);
+        self.count_instrument(instrument, false);
+        self.maybe_warn_cancels(now);
+        self.maybe_warn_total(now);
+    }
+
+    /// 柜台异步拒撤（`OnErrRtnOrderAction`）后的计数回滚。
+    ///
+    /// 撤单请求被交易所/柜台拒绝时，这笔撤单并未真正发生，撤单笔数
+    /// 仍按柜台受理口径统计，因此要把本地已计入的撤单数退回。
+    pub fn release_cancel(&mut self, instrument: &str, now: chrono::NaiveDateTime) {
+        self.cancels_today = self.cancels_today.saturating_sub(1);
+        if let Some(pos) = self.cancels_window.iter().rposition(|t| *t <= now) {
+            self.cancels_window.remove(pos);
+        }
+        if let Some((_, cancels)) = self.instrument_counts.get_mut(instrument) {
+            *cancels = cancels.saturating_sub(1);
+        }
     }
 
     /// 当日/分钟/小时报撤单计数快照；`now` 用于滑动窗口过滤。
     pub fn stats(&self, now: chrono::NaiveDateTime) -> RiskStats {
         RiskStats {
             day: self.day,
+            account: (!self.account.is_empty()).then(|| self.account.clone()),
             orders_today: self.orders_today,
             cancels_today: self.cancels_today,
             requests_today: self.orders_today.saturating_add(self.cancels_today),
@@ -288,8 +346,8 @@ impl RiskEngine {
         }
         let ticks = req.price.map(|p| p.ticks());
         let key = format!(
-            "{}|{:?}|{:?}|{:?}|{}",
-            req.instrument, req.direction, req.offset, ticks, req.qty
+            "{}|{}|{:?}|{:?}|{:?}|{}",
+            self.account, req.instrument, req.direction, req.offset, ticks, req.qty
         );
         let queue = self.dup_orders.entry(key).or_default();
         prune_window(queue, now, window);
@@ -499,7 +557,9 @@ impl RiskEngine {
             ));
         }
 
-        if self.is_halted() && req.offset == Offset::Open {
+        // 暂停交易语义：熔断期间拒绝全部新报单（开仓与平仓），只放行撤单。
+        // 止损/自动减仓走 `LiveEngine::force_close`，不经过事前风控，不受影响。
+        if self.is_halted() {
             return Err(RiskReject::new(
                 RiskRejectCode::Halted,
                 self.halt_reason()
@@ -781,6 +841,52 @@ mod tests {
     }
 
     #[test]
+    fn emergency_cancel_is_counted_without_rate_limit() {
+        let t = now();
+        let mut r = RiskEngine::new(RiskLimits {
+            max_cancels_per_day: 1,
+            ..RiskLimits::default()
+        });
+        assert!(r.check_cancel(t, "SHFE.rb2601", 1).is_ok());
+        // 已达上限，但急停撤单必须发得出去，且仍计入监管口径的撤单数。
+        r.note_cancel("SHFE.rb2601", t);
+        let stats = r.stats(t);
+        assert_eq!(stats.cancels_today, 2);
+        assert_eq!(stats.cancels_last_min, 2);
+        assert_eq!(
+            stats
+                .by_instrument
+                .iter()
+                .map(|i| i.cancels_today)
+                .sum::<u32>(),
+            2
+        );
+    }
+
+    #[test]
+    fn broker_reject_rolls_back_order_counts() {
+        let sp = spec();
+        let mut r = RiskEngine::new(RiskLimits::default());
+        let t = now();
+        assert!(r.check(&req(1), &ctx(&sp)).is_ok());
+        assert_eq!(r.stats(t).orders_today, 1);
+
+        r.release_order("SHFE.rb2601", t);
+        let stats = r.stats(t);
+        assert_eq!(stats.orders_today, 0, "柜台拒单不计入当日报单数");
+        assert_eq!(stats.orders_last_min, 0, "频控窗口同步回滚");
+        assert_eq!(
+            stats
+                .by_instrument
+                .iter()
+                .map(|i| i.orders_today)
+                .sum::<u32>(),
+            0,
+            "分合约计数同步回滚"
+        );
+    }
+
+    #[test]
     fn rejects_closed_session() {
         let sp = spec();
         let mut r = RiskEngine::new(RiskLimits::default());
@@ -805,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn daily_loss_halts_opening_but_allows_closing() {
+    fn halt_blocks_all_new_orders_including_closing() {
         let sp = spec();
         let mut r = RiskEngine::new(RiskLimits::default());
         r.update_day_pnl(now().date(), Money::from_yuan(-99_999.0));
@@ -820,7 +926,11 @@ mod tests {
             Offset::Close,
             1,
         );
-        assert!(r.check(&close, &ctx(&sp)).is_ok());
+        assert_eq!(
+            r.check(&close, &ctx(&sp)).unwrap_err().code,
+            RiskRejectCode::Halted,
+            "暂停交易期间平仓新报单也应被拒绝，只放行撤单"
+        );
     }
 
     #[test]
@@ -857,6 +967,28 @@ mod tests {
         assert!(r.check_cancel(now(), "SHFE.rb2601", 1).is_ok());
         assert!(r.check_cancel(now(), "SHFE.rb2601", 2).is_ok());
         assert!(r.check_cancel(now(), "SHFE.rb2601", 3).is_err());
+    }
+
+    #[test]
+    fn broker_cancel_reject_rolls_back_cancel_count() {
+        let t = now();
+        let mut r = RiskEngine::new(RiskLimits::default());
+        assert!(r.check_cancel(t, "SHFE.rb2601", 1).is_ok());
+        assert_eq!(r.stats(t).cancels_today, 1);
+
+        r.release_cancel("SHFE.rb2601", t);
+        let stats = r.stats(t);
+        assert_eq!(stats.cancels_today, 0, "未生效的撤单不计入当日撤单数");
+        assert_eq!(stats.cancels_last_min, 0, "频控窗口同步回滚");
+        assert_eq!(
+            stats
+                .by_instrument
+                .iter()
+                .map(|i| i.cancels_today)
+                .sum::<u32>(),
+            0,
+            "分合约计数同步回滚"
+        );
     }
 
     #[test]
@@ -1045,6 +1177,50 @@ mod tests {
         c.now = later;
         assert!(r.check(&req(1), &c).is_ok());
         assert_eq!(r.stats(later).dup_orders_today, 1, "窗口已滑出");
+    }
+
+    #[test]
+    fn update_limits_applies_to_subsequent_checks() {
+        let sp = spec();
+        let mut r = RiskEngine::new(RiskLimits::default());
+        assert_eq!(
+            r.check(&req(101), &ctx(&sp)).unwrap_err().code,
+            RiskRejectCode::OrderTooLarge
+        );
+        r.update_limits(RiskLimits {
+            max_order_qty: 200,
+            ..RiskLimits::default()
+        });
+        assert!(
+            r.check(&req(101), &ctx(&sp)).is_ok(),
+            "热更新后应按新阈值放行"
+        );
+        assert_eq!(r.stats(now()).orders_today, 1, "热更新不清空当日计数");
+    }
+
+    #[test]
+    fn rejected_duplicates_count_and_keys_include_account() {
+        let sp = spec();
+        let mut r = RiskEngine::new(RiskLimits {
+            dup_window_secs: 60,
+            max_orders_per_sec: 0,
+            ..RiskLimits::default()
+        });
+        r.set_account("acct-a");
+        // 单笔超过 100 手上限被拒，但重复是行为特征，仍要计入。
+        assert_eq!(
+            r.check(&req(101), &ctx(&sp)).unwrap_err().code,
+            RiskRejectCode::OrderTooLarge
+        );
+        assert_eq!(r.stats(now()).dup_orders_today, 0);
+        assert!(r.check(&req(101), &ctx(&sp)).is_err());
+        assert_eq!(r.stats(now()).dup_orders_today, 1);
+        assert_eq!(r.stats(now()).account.as_deref(), Some("acct-a"));
+
+        // 换账户后同样指令属于不同口径，不累计重复。
+        r.set_account("acct-b");
+        assert!(r.check(&req(101), &ctx(&sp)).is_err());
+        assert_eq!(r.stats(now()).dup_orders_today, 1);
     }
 
     #[test]

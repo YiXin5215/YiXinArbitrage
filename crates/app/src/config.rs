@@ -45,7 +45,7 @@ pub struct AppConfig {
     /// 风控告警外发（webhook）；默认关闭。
     #[serde(default)]
     pub notify: NotifyConfig,
-    /// 组合预算组：组内实例共享保证金/名义敞口预算，超限停止开仓。
+    /// 组合预算组：组内实例共享保证金/名义敞口预算，超限暂停新报单。
     #[serde(default)]
     pub groups: Vec<yixin_risk::GroupBudget>,
     /// 实盘 K 线合成口径：`per_instrument`（默认，按合约与周期隔离）
@@ -97,9 +97,59 @@ impl AppConfig {
         }
     }
 
+    /// 校验配置合法性：拦截会让风控静默失效的阈值（NaN/负数/越界）。
+    pub fn validate(&self) -> AppResult<()> {
+        let mut errors: Vec<String> = Vec::new();
+        // 资金以「分」为 i64 存储：上限 1e12 元（=1e14 分）远离 i64 饱和边界，
+        // 防止 f64→i64 饱和转换把资金静默截成 i64::MAX。
+        const MAX_BALANCE_YUAN: f64 = 1e12;
+        if !self.initial_balance.is_finite()
+            || self.initial_balance <= 0.0
+            || self.initial_balance > MAX_BALANCE_YUAN
+        {
+            errors.push(format!(
+                "initial_balance 必须在 (0, {MAX_BALANCE_YUAN}] 元范围内，当前 {}",
+                self.initial_balance
+            ));
+        }
+        errors.extend(self.risk.validate().err());
+        errors.extend(self.monitor.validate().err());
+        // 止损止盈的阈值单位是 tick，<= 0 表示禁用；负数只会让规则静默失效。
+        for (name, ticks) in [
+            ("stop.stop_loss_ticks", self.stop.stop_loss_ticks),
+            ("stop.take_profit_ticks", self.stop.take_profit_ticks),
+            ("stop.trailing_ticks", self.stop.trailing_ticks),
+        ] {
+            if ticks < 0 {
+                errors.push(format!("{name} 不能为负数（0 表示禁用），当前 {ticks}"));
+            }
+        }
+        for (product, levels) in &self.stop.per_product {
+            for (name, ticks) in [
+                ("stop_loss_ticks", levels.stop_loss_ticks),
+                ("take_profit_ticks", levels.take_profit_ticks),
+                ("trailing_ticks", levels.trailing_ticks),
+            ] {
+                if ticks < 0 {
+                    errors.push(format!(
+                        "stop.per_product.{product}.{name} 不能为负数（0 表示禁用），当前 {ticks}"
+                    ));
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(AppError::Config(errors.join("；")))
+        }
+    }
+
     /// 保存配置。已声明环境变量来源的凭据会被清空后再写盘，
     /// 避免「配置里存明文 + 环境变量覆盖」两套来源并存，导致明文长期驻留磁盘。
     pub fn save(&self, path: impl AsRef<Path>) -> AppResult<()> {
+        // 先校验再落盘：否则非法阈值会写进 app.toml，下次启动直接拒绝启动，
+        // 而那时用户已经没法从界面改回来（界面本身起不来）。
+        self.validate()?;
         let mut copy = self.clone();
         for acc in &mut copy.accounts {
             if acc
@@ -132,6 +182,14 @@ impl AppConfig {
             enforce_sessions: false,
             ..self.risk.clone()
         }
+    }
+
+    /// 实盘风控阈值（热更新口径）。
+    ///
+    /// 套利端实盘会话按 [`live_config`] 统一使用 [`Self::backtest_risk`]
+    /// （关闭时段校验），热更新保持一致口径，避免改阈值后会话风控语义漂移。
+    pub fn live_risk(&self) -> RiskLimits {
+        self.backtest_risk()
     }
 
     /// 数据根目录，交给 [`yixin_data::BarStore`]（它会再拼 `bars/`）。
@@ -455,5 +513,105 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let cal = load_calendar(&path).unwrap();
         assert!(cal.holidays.is_empty());
+    }
+
+    #[test]
+    fn live_risk_matches_live_config_basis() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.live_risk(), cfg.backtest_risk());
+        assert!(!cfg.live_risk().enforce_sessions);
+    }
+
+    #[test]
+    fn validate_rejects_unsafe_risk_limits() {
+        assert!(
+            AppConfig::default().validate().is_ok(),
+            "默认配置必须通过校验"
+        );
+
+        let nan = AppConfig {
+            risk: RiskLimits {
+                max_daily_loss: f64::NAN,
+                ..RiskLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(nan.validate().is_err(), "NaN 日亏损上限必须拒绝");
+
+        let negative = AppConfig {
+            risk: RiskLimits {
+                max_daily_loss: -100.0,
+                ..RiskLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(
+            negative.validate().is_err(),
+            "负数日亏损上限会让熔断静默失效"
+        );
+
+        let zero_qty = AppConfig {
+            risk: RiskLimits {
+                max_order_qty: 0,
+                ..RiskLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(zero_qty.validate().is_err(), "0 手限额等于全拒单");
+
+        let bad_pct = AppConfig {
+            risk: RiskLimits {
+                order_warn_pct: 1.5,
+                ..RiskLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(bad_pct.validate().is_err(), "预警比例必须在 0~1");
+
+        let bad_monitor = AppConfig {
+            monitor: MonitorLimits {
+                margin_usage_critical_pct: f64::NAN,
+                ..MonitorLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(bad_monitor.validate().is_err(), "NaN 监控阈值必须拒绝");
+
+        let warn_after_critical = AppConfig {
+            monitor: MonitorLimits {
+                margin_usage_warn_pct: 0.9,
+                margin_usage_critical_pct: 0.5,
+                ..MonitorLimits::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(
+            warn_after_critical.validate().is_err(),
+            "预警阈值晚于危险阈值等于没有预警"
+        );
+
+        let bad_balance = AppConfig {
+            initial_balance: 0.0,
+            ..AppConfig::default()
+        };
+        assert!(bad_balance.validate().is_err(), "初始资金必须为正");
+
+        let huge_balance = AppConfig {
+            initial_balance: 1e30,
+            ..AppConfig::default()
+        };
+        assert!(
+            huge_balance.validate().is_err(),
+            "超额资金会饱和成 i64::MAX，必须拒绝"
+        );
+
+        let bad_stop = AppConfig {
+            stop: StopRules {
+                stop_loss_ticks: -1,
+                ..StopRules::default()
+            },
+            ..AppConfig::default()
+        };
+        assert!(bad_stop.validate().is_err(), "负 tick 止损会静默失效");
     }
 }
