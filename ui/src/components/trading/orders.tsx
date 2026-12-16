@@ -299,20 +299,20 @@ export function OrdersTable({
 }
 
 /** 成交表：逐笔成交与平仓盈亏。 */
-export function FillsTable({
-  fills,
+export function TradesTable({
+  trades,
   toPrice,
 }: {
-  fills: Trade[];
+  trades: Trade[];
   toPrice: (instrument: string, ticks: number | null) => number | null;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLTableRowElement>(null);
   // 成交按时间倒序展示；窗口化只渲染可视行，避免上千笔时 DOM 过重。
-  const rows = useMemo(() => [...fills].reverse(), [fills]);
+  const rows = useMemo(() => [...trades].reverse(), [trades]);
   const win = useVirtualRows({ containerRef: wrapRef, rowRef, rowCount: rows.length });
   const { labelOf } = useInstrumentNames();
-  if (fills.length === 0) return <Empty text="暂无成交" />;
+  if (trades.length === 0) return <Empty text="暂无成交" />;
   return (
     <div className="table-wrap" ref={wrapRef}>
       <table>

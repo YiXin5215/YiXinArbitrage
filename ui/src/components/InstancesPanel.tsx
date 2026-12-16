@@ -2,18 +2,23 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { errorText, instrumentLabel } from "../format";
 import { useDatasets } from "../hooks/useDatasets";
-import type { SlotView, StrategyInfo, StrategyInstanceSpec, StrategyRef } from "../types";
+import type {
+  StrategyInfo,
+  StrategyInstanceSpec,
+  StrategyInstanceView,
+  StrategyRef,
+} from "../types";
 import { Field, confirmAction, toast } from "../ui";
 
 /** 参数草稿：数值以字符串形态编辑，应用时统一校验。 */
 type ParamDraft = Record<string, string>;
 
-const draftOf = (slot: SlotView): ParamDraft =>
+const draftOf = (slot: StrategyInstanceView): ParamDraft =>
   Object.fromEntries(Object.entries(slot.params).map(([k, v]) => [k, String(v)]));
 
 /** 单个策略实例：状态徽标 + 参数表（可直接改，应用后重建）+ 实时绩效。 */
 function InstanceCard(props: {
-  slot: SlotView;
+  slot: StrategyInstanceView;
   running: boolean;
   busy: boolean;
   /** 执行实例操作；`okText` 有值时成功后弹全局提示。 */
@@ -203,12 +208,12 @@ function InstanceCard(props: {
  */
 export function InstancesPanel(props: {
   running: boolean;
-  slots: SlotView[];
+  instances: StrategyInstanceView[];
   strategies: StrategyInfo[];
   /** 任一实例变更后回调：刷新会话快照。 */
   onChanged: () => void;
 }) {
-  const { running, slots, strategies, onChanged } = props;
+  const { running, instances, strategies, onChanged } = props;
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -396,11 +401,11 @@ export function InstancesPanel(props: {
         </div>
       )}
 
-      {slots.length === 0 ? (
+      {instances.length === 0 ? (
         <p className="muted small">暂无实例：启动会话后点「添加实例」手动添加（实例号从 1 起）。</p>
       ) : (
         <div className="instance-list">
-          {slots.map((s) => (
+          {instances.map((s) => (
             <InstanceCard
               key={s.id}
               slot={s}

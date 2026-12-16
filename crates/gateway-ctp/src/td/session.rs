@@ -27,9 +27,9 @@ pub(super) unsafe extern "C" fn on_connected(
         st.last_query_ms = 0;
         let now = chrono::Local::now().naive_local();
         let next = if needs_auth {
-            crate::health::SessionState::Authenticating
+            crate::health::GatewaySessionState::Authenticating
         } else {
-            crate::health::SessionState::LoggingIn
+            crate::health::GatewaySessionState::LoggingIn
         };
         st.health.set_state(next, now);
         st.health.note_event(now);
@@ -65,7 +65,7 @@ pub(super) unsafe extern "C" fn on_disconnected(
         st.health
             .note_error(now, format!("前置断开（reason={reason}）"));
         st.health
-            .set_state(crate::health::SessionState::Disconnected, now);
+            .set_state(crate::health::GatewaySessionState::Disconnected, now);
         // 事件表带上断开原因，界面截图即证据；同状态重入时 set_state 不记事件，
         // 用时间戳判一下，避免把原因写在旧条目上。
         if st.health.events.last().is_some_and(|e| e.ts == now) {
@@ -110,7 +110,7 @@ pub(super) unsafe extern "C" fn on_login(
         st.health
             .note_error(now, format!("登录失败（{error_id}）：{msg}（将自动重试）"));
         st.health
-            .set_state(crate::health::SessionState::LoggingIn, now);
+            .set_state(crate::health::GatewaySessionState::LoggingIn, now);
         return;
     }
     {
@@ -130,7 +130,7 @@ pub(super) unsafe extern "C" fn on_login(
         st.last_query_ms = 0;
         let now = chrono::Local::now().naive_local();
         st.health
-            .set_state(crate::health::SessionState::Settling, now);
+            .set_state(crate::health::GatewaySessionState::Settling, now);
         st.health.note_event(now);
         st.health.last_error = None;
     }
@@ -155,7 +155,8 @@ pub(super) unsafe extern "C" fn on_settle_confirm(
         st.query_step = 0;
         st.last_query_ms = 0;
         let now = chrono::Local::now().naive_local();
-        st.health.set_state(crate::health::SessionState::Ready, now);
+        st.health
+            .set_state(crate::health::GatewaySessionState::Ready, now);
         st.health.note_event(now);
         if error_id != 0 {
             st.health

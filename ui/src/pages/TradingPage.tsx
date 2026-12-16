@@ -167,7 +167,7 @@ export default function TradingPage({
 
       <AccountStrip
         account={accountView}
-        trades={snap?.trades}
+        tradeCount={snap?.trade_count}
         tradingDay={snap?.trading_day ?? gateway?.trading_day}
         halted={snap?.halted}
         haltReason={snap?.halt_reason}

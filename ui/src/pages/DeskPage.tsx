@@ -10,7 +10,7 @@ import {
 import {
   AccountStrip,
   DepthPanel,
-  FillsTable,
+  TradesTable,
   GatewayStatus,
   OrdersTable,
   PositionsTable,
@@ -44,7 +44,7 @@ import { Card, ConfirmDialog, Empty, Field, Tabs, confirmAction } from "../ui";
 import { periodLabel } from "../watchlist";
 
 type Mode = "paper" | "ctp";
-type BottomTab = "positions" | "orders" | "fills";
+type BottomTab = "positions" | "orders" | "trades";
 type SortKey = "default" | "chg-desc" | "chg-asc";
 
 const MODE_TEXT: Record<Mode, string> = { paper: "模拟盘", ctp: "实盘 CTP" };
@@ -323,7 +323,7 @@ export default function DeskPage({
   const accountView = fromGateway ? gateway?.account : snap?.account;
   const positions: Position[] = fromGateway ? (gateway?.positions ?? []) : (snap?.positions ?? []);
   const orders = fromGateway ? (gateway?.orders ?? []) : (snap?.orders ?? []);
-  const fills = snap?.fills ?? [];
+  const trades = snap?.trades ?? [];
 
   const spec = selected ? feed.specOf(selected.instrument) : undefined;
   // 期权的标的期货需在自选里才能拿到最新价；缺失时后端用行权价兜底。
@@ -667,7 +667,7 @@ export default function DeskPage({
     <div className="desk">
       <AccountStrip
         account={accountView}
-        trades={snap?.trades}
+        tradeCount={snap?.trade_count}
         tradingDay={snap?.trading_day}
         halted={snap?.halted}
         haltReason={snap?.halt_reason}
@@ -736,7 +736,7 @@ export default function DeskPage({
           周期 <b>{periodLabel(form.period)}</b>
         </span>
         <span className="session-meta">
-          策略实例 <b>{snap?.slots.length ?? 0}</b>
+          策略实例 <b>{snap?.strategy_instances.length ?? 0}</b>
         </span>
         {isCtp && running && !ctpReady && (
           <span className="session-hint">等待登录/结算确认，确认前仅可撤单</span>
@@ -1004,14 +1004,14 @@ export default function DeskPage({
           dense
           flush
           title="持仓与委托"
-          subtitle={`${positions.length} 持仓 · ${orders.length} 委托 · ${fills.length} 成交`}
+          subtitle={`${positions.length} 持仓 · ${orders.length} 委托 · ${trades.length} 成交`}
           actions={
             <>
               <Tabs
                 items={[
                   { key: "positions", label: `持仓 ${positions.length}` },
                   { key: "orders", label: `委托 ${orders.length}` },
-                  { key: "fills", label: `成交 ${fills.length}` },
+                  { key: "trades", label: `成交 ${trades.length}` },
                 ]}
                 value={bottom}
                 onChange={setBottom}
@@ -1053,7 +1053,7 @@ export default function DeskPage({
               toPrice={toPrice}
             />
           )}
-          {bottom === "fills" && <FillsTable fills={fills} toPrice={toPrice} />}
+          {bottom === "trades" && <TradesTable trades={trades} toPrice={toPrice} />}
         </Card>
       </div>
 
@@ -1211,7 +1211,7 @@ export default function DeskPage({
       >
         <InstancesPanel
           running={running && !stopping}
-          slots={snap?.slots ?? []}
+          instances={snap?.strategy_instances ?? []}
           strategies={strategies}
           onChanged={() => void refresh().catch(() => undefined)}
         />

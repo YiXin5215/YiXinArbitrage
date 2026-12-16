@@ -15,7 +15,7 @@ import {
 } from "../components/spread/SpreadTrigger";
 import { SpreadZone } from "../components/spread/SpreadZone";
 import {
-  FillsTable,
+  TradesTable,
   OrdersTable,
   PositionsTable,
   TradeTicket,
@@ -71,7 +71,7 @@ import type {
 } from "../types";
 import { Card, Empty, ErrorBanner, Stat, Tabs, confirmAction, toast } from "../ui";
 
-type BottomTab = "positions" | "orders" | "fills";
+type BottomTab = "positions" | "orders" | "trades";
 type LegTab = "a" | "b";
 type ChartView = "candle" | "z";
 /** 页面主分区：交易（含全组合监控矩阵）与回测，共用页签栏下的组合与口径配置。 */
@@ -229,8 +229,8 @@ export default function SpreadPage({
   // 组账本归集：带 combo 标签的成交按 tradeId 去重进账本；成交流水是增量来源。
   // 标签在快照收口回填（后端按 order_id 反查订单），这里只管归集与去重。
   useEffect(() => {
-    setLedger((cur) => ingestFills(cur, snap?.fills ?? []));
-  }, [snap?.fills]);
+    setLedger((cur) => ingestFills(cur, snap?.trades ?? []));
+  }, [snap?.trades]);
 
   // 账本落盘（内部防抖），跨会话恢复组持仓。
   useEffect(() => persistLedger(ledger), [ledger]);
@@ -487,7 +487,7 @@ export default function SpreadPage({
     ? (gateway?.positions ?? NO_POSITIONS)
     : (snap?.positions ?? NO_POSITIONS);
   const orders = fromGateway ? (gateway?.orders ?? []) : (snap?.orders ?? []);
-  const fills = snap?.fills ?? [];
+  const trades = snap?.trades ?? [];
 
   // 腿过滤只依赖持仓/委托/成交，与高频行情解耦，避免每个 tick 重新过滤+排序。
   const legSet = useMemo(() => new Set([legA, legB].filter(Boolean)), [legA, legB]);
@@ -499,9 +499,9 @@ export default function SpreadPage({
     () => orders.filter((o) => legSet.has(o.request.instrument)),
     [orders, legSet],
   );
-  const legFills = useMemo(
-    () => fills.filter((f) => legSet.has(f.instrument)),
-    [fills, legSet],
+  const legTrades = useMemo(
+    () => trades.filter((f) => legSet.has(f.instrument)),
+    [trades, legSet],
   );
   const lastPrices = useMemo<Record<string, number>>(() => {
     const out: Record<string, number> = { ...(snap?.last_prices ?? {}) };
@@ -1394,7 +1394,7 @@ export default function SpreadPage({
                 items={[
                   { key: "positions", label: `持仓 ${legPositions.length}` },
                   { key: "orders", label: `委托 ${legOrders.length}` },
-                  { key: "fills", label: `成交 ${legFills.length}` },
+                  { key: "trades", label: `成交 ${legTrades.length}` },
                 ]}
               />
               {bottom === "positions" && (
@@ -1415,7 +1415,7 @@ export default function SpreadPage({
                   toPrice={toPrice}
                 />
               )}
-              {bottom === "fills" && <FillsTable fills={legFills} toPrice={toPrice} />}
+              {bottom === "trades" && <TradesTable trades={legTrades} toPrice={toPrice} />}
             </Card>
 
             <Card

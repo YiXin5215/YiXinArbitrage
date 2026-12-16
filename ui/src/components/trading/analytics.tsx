@@ -96,7 +96,7 @@ export function EquityCostPanel({
               rows.map((r) => (
                 <tr key={r.product}>
                   <td className="mono">{labelOf(r.product)}</td>
-                  <td>{r.trades}</td>
+                  <td>{r.trade_count}</td>
                   <td className={toneOf(r.realized)}>{money(r.realized)}</td>
                   <td className="down">{money(r.commission)}</td>
                   <td className={toneOf(r.realized - r.commission)}>

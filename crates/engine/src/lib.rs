@@ -34,7 +34,8 @@ pub use config::{
 pub use errors::{EngineError, Result};
 pub use live::{
     BatchCancelReport, CancelScope, CostBreakdown, LiveConfig, LiveEngine, LiveSnapshot,
-    PortfolioGreeks, PositionStopView, ProductContribution, SimRouter, SlotView, StrategySlot,
+    PortfolioGreeks, PositionStopView, ProductContribution, SimRouter, StrategyInstanceView,
+    StrategySlot,
 };
 pub use matcher::{MatchOutcome, PendingOrder};
 pub use metrics::{InstrumentAttribution, Metrics, MonthlyReturn, aggregate};

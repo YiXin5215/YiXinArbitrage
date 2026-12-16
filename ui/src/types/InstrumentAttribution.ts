@@ -7,7 +7,7 @@ export type InstrumentAttribution = {
 /**
  * 合约标识（统一形态 `交易所.合约`，如 `SHFE.rb2601`）。
  */
-symbol: string, 
+instrument: string, 
 /**
  * 已实现盈亏（元）。
  */
@@ -19,7 +19,7 @@ fees: number,
 /**
  * 平仓成交笔数。
  */
-trades: number, 
+trade_count: number, 
 /**
  * 胜率（%）。
  */

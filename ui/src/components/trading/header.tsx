@@ -44,7 +44,7 @@ export function GatewayStatus({ health }: { health?: GatewayHealth | null }) {
 /** 账户核心指标横条：交易台顶部常驻，关键数字优先。 */
 export function AccountStrip({
   account,
-  trades,
+  tradeCount,
   tradingDay,
   halted,
   haltReason,
@@ -52,7 +52,7 @@ export function AccountStrip({
   riskStats,
 }: {
   account: Account | null | undefined;
-  trades?: number;
+  tradeCount?: number;
   tradingDay?: string | null;
   halted?: boolean;
   haltReason?: string | null;
@@ -70,7 +70,7 @@ export function AccountStrip({
         { label: "浮动盈亏", value: yuan(account.unrealized_pnl), tone: toneOf(account.unrealized_pnl) },
         { label: "已实现盈亏", value: yuan(account.realized_pnl), tone: toneOf(account.realized_pnl) },
         { label: "手续费", value: yuan(account.commission) },
-        { label: "成交笔数", value: String(trades ?? 0) },
+        { label: "成交笔数", value: String(tradeCount ?? 0) },
         { label: "报单笔数", value: String(riskStats?.orders_today ?? 0) },
         { label: "撤单笔数", value: String(riskStats?.cancels_today ?? 0) },
         { label: "交易日", value: tradingDay ?? "-" },
@@ -82,7 +82,7 @@ export function AccountStrip({
         { label: "浮动盈亏", value: "-" },
         { label: "已实现盈亏", value: "-" },
         { label: "手续费", value: "-" },
-        { label: "成交笔数", value: String(trades ?? 0) },
+        { label: "成交笔数", value: String(tradeCount ?? 0) },
         { label: "报单笔数", value: String(riskStats?.orders_today ?? 0) },
         { label: "撤单笔数", value: String(riskStats?.cancels_today ?? 0) },
         { label: "交易日", value: "-" },

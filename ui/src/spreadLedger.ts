@@ -81,11 +81,11 @@ export function loadLedger(): ComboLedger {
  * 增量归集成交流水：按 tradeId 去重，只收带 combo 标签的成交。
  * 无新增时返回原对象（调用方可据此跳过渲染与写盘）。
  */
-export function ingestFills(ledger: ComboLedger, fills: Trade[]): ComboLedger {
-  if (fills.length === 0) return ledger;
+export function ingestFills(ledger: ComboLedger, trades: Trade[]): ComboLedger {
+  if (trades.length === 0) return ledger;
   const seen = new Set(ledger.fills.map((f) => f.id));
   const fresh: LedgerFill[] = [];
-  for (const t of fills) {
+  for (const t of trades) {
     if (!t.combo || seen.has(t.id)) continue;
     if (!(t.qty > 0) || !(t.price > 0)) continue;
     seen.add(t.id);
