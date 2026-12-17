@@ -8,7 +8,7 @@ echo   YiXinArbitrage 一键编译（release + CTP）
 echo ==========================================================
 echo.
 
-set "EXE=src-tauri\target\release\YiXinArbitrage.exe"
+set "EXE=src-tauri\target\release\yixin-arbitrage-desktop.exe"
 set "RELEASE_DIR=src-tauri\target\release"
 rem 与 crates/gateway-ctp/build.rs 的默认探测顺序保持一致：
 rem %USERPROFILE%\ctp\v6.7.7 -> third_party\ctp
@@ -17,7 +17,7 @@ set "CTP_LOCAL_DIR=third_party\ctp"
 
 rem ---- 1. 先关掉正在运行的程序，避免 exe 被占用导致链接失败 ----
 echo [1/4] 关闭正在运行的程序 ...
-taskkill /IM YiXinArbitrage.exe /F >nul 2>&1
+taskkill /IM yixin-arbitrage-desktop.exe /F >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 rem ---- 2. 检查编译工具与前端依赖 ----

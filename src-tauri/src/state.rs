@@ -4,13 +4,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use chrono::NaiveDateTime;
-use yixin_app::modules::StrategyFactoryRegistry;
-use yixin_app::{load_calendar, AppConfig, AppPaths, DataHub, SessionRequest};
+use yixin_arbitrage_app::modules::StrategyFactoryRegistry;
+use yixin_arbitrage_app::{load_calendar, AppConfig, AppPaths, DataHub, SessionRequest};
 use yixin_core::{RuntimeCounters, TradingCalendar};
 use yixin_data::InstrumentSpecs;
-use yixin_engine::LiveConfig;
-use yixin_gateway_ctp::MdGateway;
-use yixin_mod_strategy_trading::{BacktestService, TradingService};
+use yixin_arbitrage_engine::LiveConfig;
+use yixin_arbitrage_gateway_ctp::MdGateway;
+use yixin_arbitrage_mod_strategy_trading::{BacktestService, TradingService};
 
 /// 产品元信息：仅套利交易端。
 #[derive(Debug, Clone, Copy)]
@@ -104,7 +104,7 @@ impl AppState {
         self.config.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
-    pub(crate) fn data(&self) -> yixin_app::DataService {
+    pub(crate) fn data(&self) -> yixin_arbitrage_app::DataService {
         self.hub.data()
     }
 
@@ -119,8 +119,8 @@ impl AppState {
     }
 
     /// 套利服务：复用同一份规格与日历，价差口径与回测一致。
-    pub(crate) fn arbitrage(&self) -> yixin_mod_arbitrage::ArbitrageService {
-        yixin_mod_arbitrage::ArbitrageService::with_calendar(
+    pub(crate) fn arbitrage(&self) -> yixin_arbitrage_mod_spread::ArbitrageService {
+        yixin_arbitrage_mod_spread::ArbitrageService::with_calendar(
             self.paths.clone(),
             self.specs(),
             self.config(),
@@ -144,13 +144,13 @@ impl AppState {
         self.hub.apply_config(config);
     }
 
-    /// 会话启动的资金/滑点与驱动周期：映射逻辑在 `yixin_app::live_config`，壳层只传状态。
+    /// 会话启动的资金/滑点与驱动周期：映射逻辑在 `yixin_arbitrage_app::live_config`，壳层只传状态。
     pub(crate) fn live_config_session(
         &self,
         req: &SessionRequest,
         bar_period: yixin_core::Timeframe,
     ) -> LiveConfig {
-        yixin_app::live_config(
+        yixin_arbitrage_app::live_config(
             &self.config(),
             &self.paths,
             &self.calendar(),

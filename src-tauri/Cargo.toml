@@ -1,5 +1,5 @@
 [package]
-name = "YiXinArbitrage"
+name = "yixin-arbitrage-desktop"
 version = "0.1.0"
 description = "YiXinArbitrage 套利交易桌面壳"
 edition = "2021"
@@ -7,11 +7,11 @@ rust-version = "1.85"
 license = "AGPL-3.0-or-later"
 
 [lib]
-name = "yixinarbitrage"
+name = "yixin_arbitrage_desktop"
 path = "src/lib.rs"
 
 [[bin]]
-name = "YiXinArbitrage"
+name = "yixin-arbitrage-desktop"
 path = "src/main.rs"
 
 # 独立工作区：本应用壳位于仓库根，不加入根 workspace（根 workspace 只含 crates/*），
@@ -30,21 +30,21 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 
-yixin-core = { path = "../crates/core" }
-yixin-data = { path = "../crates/data" }
-yixin-engine = { path = "../crates/engine" }
-yixin-app = { path = "../crates/app" }
-yixin-mod-strategy-trading = { path = "../crates/mod-strategy-trading" }
-yixin-mod-arbitrage = { path = "../crates/mod-arbitrage" }
-yixin-risk = { path = "../crates/risk" }
-yixin-gateway-ctp = { path = "../crates/gateway-ctp" }
+yixin-core = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.1.0" }
+yixin-data = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.1.0" }
+yixin-arbitrage-engine = { path = "../crates/engine" }
+yixin-arbitrage-app = { path = "../crates/app" }
+yixin-arbitrage-mod-strategy-trading = { path = "../crates/mod-strategy-trading" }
+yixin-arbitrage-mod-spread = { path = "../crates/mod-arbitrage" }
+yixin-arbitrage-risk = { path = "../crates/risk" }
+yixin-arbitrage-gateway-ctp = { path = "../crates/gateway-ctp" }
 
 [features]
 # 由 `tauri dev` / `tauri build` 自动注入
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 # 启用 CTP：`cargo build --features ctp`（需要 MSVC/C++ 工具链与 CTP 库）
-ctp = ["yixin-gateway-ctp/ctp"]
+ctp = ["yixin-arbitrage-gateway-ctp/ctp"]
 
 # 独立 release 优化：本应用壳是独立工作区，不继承仓库根配置。
 # 不开 `panic = "abort"`：交易服务用 `catch_unwind` 隔离策略 panic。
@@ -53,3 +53,9 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch."file:///D:/Project/YiXinShared.git"]
+yixin-core = { path = "../../YiXinShared/crates/core" }
+yixin-strategy = { path = "../../YiXinShared/crates/strategy" }
+yixin-data = { path = "../../YiXinShared/crates/data" }
+yixin-engine = { path = "../../YiXinShared/crates/engine" }

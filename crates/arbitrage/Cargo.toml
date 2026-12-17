@@ -1,5 +1,5 @@
 [package]
-name = "yixin-arbitrage"
+name = "yixin-arbitrage-spread"
 description = "套利策略模块：两腿对齐、价差统计与三条内置套利策略"
 version.workspace = true
 edition.workspace = true

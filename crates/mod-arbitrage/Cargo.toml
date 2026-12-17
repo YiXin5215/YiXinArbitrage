@@ -1,5 +1,5 @@
 [package]
-name = "yixin-mod-arbitrage"
+name = "yixin-arbitrage-mod-spread"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-yixin-app = { workspace = true }
+yixin-arbitrage-app = { workspace = true }
 yixin-core = { workspace = true }
 yixin-data = { workspace = true }
 yixin-strategy = { workspace = true }
-yixin-arbitrage = { workspace = true }
+yixin-arbitrage-spread = { workspace = true }
 
 chrono = { workspace = true }
 

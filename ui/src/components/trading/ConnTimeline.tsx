@@ -41,7 +41,7 @@ export function ConnTimeline({ events }: { events?: ConnEvent[] | null }) {
       </div>
       <p className="muted small">
         共 {events.length} 条（最多保留 50 条，新的在上）。断开/重连的完整原因同时写入运行日志
-        `logs/arbitrage/yixinarbitrage.log.*`。
+        `logs/arbitrage/yixin-arbitrage.log.*`。
       </p>
     </>
   );

@@ -6,17 +6,19 @@ use std::sync::Arc;
 
 use yixin_core::{Bar, InstrumentId, Money, ParamValue, TradingCalendar};
 use yixin_data::InstrumentSpecs;
-use yixin_engine::{BacktestConfig, BacktestEngine, BacktestResult, ReportMeta, write_html};
+use yixin_arbitrage_engine::{
+    BacktestConfig, BacktestEngine, BacktestResult, ReportMeta, write_html,
+};
 use yixin_strategy::Strategy;
 
 use super::strategy::sha256_hex;
-use yixin_app::config::AppConfig;
-use yixin_app::dto::{BacktestRequest, BacktestSummary, SessionRequest, StrategyRef};
-use yixin_app::error::{AppError, AppResult};
-use yixin_app::modules::StrategyFactoryRegistry;
-use yixin_app::paths::AppPaths;
-use yixin_app::services::DataService;
-use yixin_app::strategy_params;
+use yixin_arbitrage_app::config::AppConfig;
+use yixin_arbitrage_app::dto::{BacktestRequest, BacktestSummary, SessionRequest, StrategyRef};
+use yixin_arbitrage_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::modules::StrategyFactoryRegistry;
+use yixin_arbitrage_app::paths::AppPaths;
+use yixin_arbitrage_app::services::DataService;
+use yixin_arbitrage_app::strategy_params;
 
 use crate::strategy_factory::default_registry;
 
@@ -33,7 +35,8 @@ pub struct BacktestService {
 
 impl BacktestService {
     pub fn new(paths: AppPaths, specs: Arc<InstrumentSpecs>, config: AppConfig) -> Self {
-        let calendar = yixin_app::config::load_calendar(paths.calendar_file()).unwrap_or_default();
+        let calendar =
+            yixin_arbitrage_app::config::load_calendar(paths.calendar_file()).unwrap_or_default();
         Self::with_calendar(paths, specs, config, calendar)
     }
 
@@ -157,7 +160,7 @@ impl BacktestService {
     ///
     /// 落盘主连（如导入的新浪 RB0 序列）本身就是连续数据，不存在换仓，返回空。
     /// 具体合约腿也没有换仓，所以这里只对主连代码做一次拼接读取。
-    fn roll_plans(&self, req: &BacktestRequest) -> Vec<yixin_engine::RollPlan> {
+    fn roll_plans(&self, req: &BacktestRequest) -> Vec<yixin_arbitrage_engine::RollPlan> {
         let data = self.data();
         let mut out = Vec::new();
         for inst in Self::instruments_of(req) {
@@ -175,13 +178,24 @@ impl BacktestService {
             {
                 continue;
             }
-            match data.continuous_result(&id, req.from, req.to, yixin_data::AdjustMode::None) {
-                Ok(res) => out.extend(res.rolls.into_iter().map(|r| yixin_engine::RollPlan {
-                    trading_day: r.trading_day,
-                    from: r.from,
-                    to: r.to,
-                    gap_ticks: r.gap_ticks,
-                })),
+            match data.continuous_result(
+                &id,
+                req.from,
+                req.to,
+                yixin_data::AdjustMode::None,
+            ) {
+                Ok(res) => {
+                    out.extend(
+                        res.rolls
+                            .into_iter()
+                            .map(|r| yixin_arbitrage_engine::RollPlan {
+                                trading_day: r.trading_day,
+                                from: r.from,
+                                to: r.to,
+                                gap_ticks: r.gap_ticks,
+                            }),
+                    )
+                }
                 Err(e) => {
                     tracing::warn!(instrument = %inst, error = %e, "读取换月计划失败，按不换月回测");
                 }
@@ -215,7 +229,7 @@ impl BacktestService {
             monte_carlo: req
                 .monte_carlo
                 .filter(|v| *v)
-                .map(|_| yixin_engine::MonteCarloConfig::default()),
+                .map(|_| yixin_arbitrage_engine::MonteCarloConfig::default()),
             ..BacktestConfig::default()
         }
     }
@@ -260,7 +274,7 @@ impl BacktestService {
         &self,
         req: &BacktestRequest,
         source: &str,
-        progress: Option<&mut dyn FnMut(yixin_engine::Progress)>,
+        progress: Option<&mut dyn FnMut(yixin_arbitrage_engine::Progress)>,
     ) -> AppResult<BacktestResult> {
         let strategy = crate::inline::compile(&req.strategy, source, &req.instrument, &req.params)?;
         if req.is_tick() {
@@ -654,7 +668,7 @@ fn normalize_continuous(inst: &str, bars: &mut [Bar]) {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-    use yixin_app::modules::Module;
+    use yixin_arbitrage_app::modules::Module;
     use yixin_core::Price;
 
     #[test]
@@ -664,9 +678,9 @@ mod tests {
         let specs = Arc::new(InstrumentSpecs::new());
         let config = AppConfig::default();
         // 套利策略由套利模块登记；这里装配完整注册表验证参数确实进入引擎。
-        let mut registry = yixin_app::modules::StrategyFactoryRegistry::new();
+        let mut registry = yixin_arbitrage_app::modules::StrategyFactoryRegistry::new();
         crate::StrategyTradingModule.register(&mut registry);
-        yixin_mod_arbitrage::ArbitrageModule.register(&mut registry);
+        yixin_arbitrage_mod_spread::ArbitrageModule.register(&mut registry);
         let svc = BacktestService::new(paths, specs, config).with_registry(Arc::new(registry));
 
         let base = BacktestRequest {
@@ -827,9 +841,9 @@ mod tests {
             Arc::new(InstrumentSpecs::new()),
             AppConfig::default(),
         ));
-        let grid = yixin_engine::ParamGrid::new().axis("fast", vec![2.0]);
+        let grid = yixin_arbitrage_engine::ParamGrid::new().axis("fast", vec![2.0]);
         let ores = opt
-            .run(&yixin_app::dto::OptimizeRequest {
+            .run(&yixin_arbitrage_app::dto::OptimizeRequest {
                 base: req.clone(),
                 grid,
                 split: None,

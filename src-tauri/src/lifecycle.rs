@@ -11,7 +11,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Local;
-use yixin_app::AppPaths;
+use yixin_arbitrage_app::AppPaths;
 
 static EXIT_RECORDED: AtomicBool = AtomicBool::new(false);
 
@@ -103,7 +103,7 @@ mod tests {
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "yixinarbitrage-lifecycle-{name}-{}",
+            "yixin-arbitrage-lifecycle-{name}-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

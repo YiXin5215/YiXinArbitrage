@@ -1,5 +1,5 @@
 [package]
-name = "yixin-cli"
+name = "yixin-arbitrage-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,17 +8,17 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "yixin"
+name = "yixin-arbitrage"
 path = "src/main.rs"
 
 [dependencies]
-yixin-app = { workspace = true }
+yixin-arbitrage-app = { workspace = true }
 yixin-core = { workspace = true }
-yixin-arbitrage = { workspace = true }
-yixin-mod-strategy-trading = { workspace = true }
-yixin-mod-arbitrage = { workspace = true }
+yixin-arbitrage-spread = { workspace = true }
+yixin-arbitrage-mod-strategy-trading = { workspace = true }
+yixin-arbitrage-mod-spread = { workspace = true }
 yixin-data = { workspace = true }
-yixin-engine = { workspace = true }
+yixin-arbitrage-engine = { workspace = true }
 
 anyhow = { workspace = true }
 clap = { workspace = true }

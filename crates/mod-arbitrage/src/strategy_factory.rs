@@ -2,16 +2,18 @@
 
 use std::collections::HashMap;
 
-use yixin_app::dto::StrategyRef;
-use yixin_app::error::{AppError, AppResult};
-use yixin_app::modules::{Module, StrategyFactory, StrategyFactoryRegistry};
-use yixin_app::paths::AppPaths;
-use yixin_app::strategy_params::{numeric, over, over_count, over_i64, over_lots, over_min};
-use yixin_arbitrage::{
+use yixin_arbitrage_app::dto::StrategyRef;
+use yixin_arbitrage_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::modules::{Module, StrategyFactory, StrategyFactoryRegistry};
+use yixin_arbitrage_app::paths::AppPaths;
+use yixin_arbitrage_app::strategy_params::{
+    numeric, over, over_count, over_i64, over_lots, over_min,
+};
+use yixin_core::ParamValue;
+use yixin_arbitrage_spread::{
     PriceSpace, SpreadFixedParams, SpreadFixedStrategy, SpreadOlsParams, SpreadOlsStrategy,
     SpreadParams, SpreadStrategy,
 };
-use yixin_core::ParamValue;
 use yixin_strategy::Strategy;
 
 /// 套利模块。

@@ -4,7 +4,7 @@
 //! 阻塞线程池，避免占住 Tauri 命令线程导致整个界面无响应。
 
 use tauri::{Emitter, State};
-use yixin_app::BacktestRequest;
+use yixin_arbitrage_app::BacktestRequest;
 
 use crate::state::{err, AppState};
 
@@ -12,7 +12,7 @@ use crate::state::{err, AppState};
 pub(crate) async fn run_backtest(
     state: State<'_, AppState>,
     req: BacktestRequest,
-) -> Result<yixin_engine::BacktestResult, String> {
+) -> Result<yixin_arbitrage_engine::BacktestResult, String> {
     let service = state.backtest();
     tauri::async_runtime::spawn_blocking(move || service.run(&req).map_err(err))
         .await
@@ -26,7 +26,7 @@ pub(crate) async fn run_backtest_source(
     state: State<'_, AppState>,
     req: BacktestRequest,
     source: String,
-) -> Result<yixin_engine::BacktestResult, String> {
+) -> Result<yixin_arbitrage_engine::BacktestResult, String> {
     let service = state.backtest();
     tauri::async_runtime::spawn_blocking(move || {
         let run = service.run_source(&req, &source, Some(&mut |progress| {

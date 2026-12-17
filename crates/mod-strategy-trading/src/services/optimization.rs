@@ -4,15 +4,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use yixin_core::{Bar, Tick};
-use yixin_engine::{
+use yixin_arbitrage_engine::{
     AxisSensitivity, BacktestResult, FoldResult, FoldWindow, GaConfig, Metrics, OptResult,
     aggregate, run_genetic, run_genetic_opt, run_grid, run_grid_opt, run_random, run_random_opt,
     sensitivity, walk_forward_folds,
 };
 
 use super::backtest::BacktestService;
-use yixin_app::dto::{OptimizeRequest, OptimizeResponse};
-use yixin_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::dto::{OptimizeRequest, OptimizeResponse};
+use yixin_arbitrage_app::error::{AppError, AppResult};
 
 /* ------------------------------ 参数优化 ------------------------------ */
 
@@ -96,10 +96,12 @@ impl OptimizationService {
         let svc = &self.backtest;
         // 取消/进度闸门：每个参数组合开始时检查一次；命中取消即返回错误，
         // 各 `run_*` 的 filter_map 会跳过该组合，从而在组合级别快速中止。
-        let gate = || -> Result<(), yixin_engine::EngineError> {
+        let gate = || -> Result<(), yixin_arbitrage_engine::EngineError> {
             if let Some(c) = control.as_ref() {
                 if c.cancel.load(Ordering::Relaxed) {
-                    return Err(yixin_engine::EngineError::Internal("优化已取消".into()));
+                    return Err(yixin_arbitrage_engine::EngineError::Internal(
+                        "优化已取消".into(),
+                    ));
                 }
                 let done = c.done.fetch_add(1, Ordering::Relaxed) + 1;
                 (c.report)(done, combos);
@@ -123,7 +125,9 @@ impl OptimizationService {
                     eval_folds(&windows, params, |a, b| {
                         svc.run_slice(&base, params, &bars[a..b])
                             .map(|r| r.metrics)
-                            .map_err(|e| yixin_engine::EngineError::Internal(e.to_string()))
+                            .map_err(|e| {
+                                yixin_arbitrage_engine::EngineError::Internal(e.to_string())
+                            })
                     })
                 };
                 match m {
@@ -148,7 +152,9 @@ impl OptimizationService {
                     eval_folds(&windows, params, |a, b| {
                         svc.run_slice_ticks(&base, params, &ticks[a..b])
                             .map(|r| r.metrics)
-                            .map_err(|e| yixin_engine::EngineError::Internal(e.to_string()))
+                            .map_err(|e| {
+                                yixin_arbitrage_engine::EngineError::Internal(e.to_string())
+                            })
                     })
                 };
                 match m {
@@ -163,7 +169,7 @@ impl OptimizationService {
                     gate()?;
                     svc.run_slice(&base, params, &bars)
                         .map(|r| r.metrics)
-                        .map_err(|e| yixin_engine::EngineError::Internal(e.to_string()))
+                        .map_err(|e| yixin_arbitrage_engine::EngineError::Internal(e.to_string()))
                 };
                 if m == "random" {
                     run_random(&req.grid, samples, seed, run)
@@ -178,7 +184,7 @@ impl OptimizationService {
                     gate()?;
                     svc.run_slice_ticks(&base, params, &ticks)
                         .map(|r| r.metrics)
-                        .map_err(|e| yixin_engine::EngineError::Internal(e.to_string()))
+                        .map_err(|e| yixin_arbitrage_engine::EngineError::Internal(e.to_string()))
                 };
                 if m == "random" {
                     run_random(&req.grid, samples, seed, run)
@@ -237,9 +243,9 @@ fn eval_folds<F>(
     windows: &[FoldWindow],
     params: &std::collections::HashMap<String, f64>,
     mut run: F,
-) -> Result<OptResult, yixin_engine::EngineError>
+) -> Result<OptResult, yixin_arbitrage_engine::EngineError>
 where
-    F: FnMut(usize, usize) -> Result<Metrics, yixin_engine::EngineError>,
+    F: FnMut(usize, usize) -> Result<Metrics, yixin_arbitrage_engine::EngineError>,
 {
     let mut folds = Vec::with_capacity(windows.len());
     for (i, w) in windows.iter().enumerate() {

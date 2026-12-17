@@ -6,10 +6,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use yixin_app::dto::StrategyInstanceSpec;
-use yixin_app::error::{AppError, AppResult};
-use yixin_app::modules::StrategyFactoryRegistry;
-use yixin_app::paths::AppPaths;
+use yixin_arbitrage_app::dto::StrategyInstanceSpec;
+use yixin_arbitrage_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::modules::StrategyFactoryRegistry;
+use yixin_arbitrage_app::paths::AppPaths;
 use yixin_data::InstrumentSpecs;
 
 use crate::trading::TradingService;

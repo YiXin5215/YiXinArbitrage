@@ -1,7 +1,7 @@
 //! 价差预览：两腿对齐、滚动统计与价差 K 线。
 
 use tauri::State;
-use yixin_app::{SpreadPreview, SpreadPreviewRequest};
+use yixin_arbitrage_app::{SpreadPreview, SpreadPreviewRequest};
 
 use crate::state::{err, AppState};
 

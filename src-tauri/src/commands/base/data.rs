@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Emitter, State};
-use yixin_app::{BatchImportReport, CsvImportItem, DataResponse, DataTaskControl, SinaUpdate};
+use yixin_arbitrage_app::{BatchImportReport, CsvImportItem, DataResponse, DataTaskControl, SinaUpdate};
 
 use crate::state::{err, AppState};
 
@@ -143,7 +143,7 @@ pub(crate) async fn validate_store_all(
     app: AppHandle,
     state: State<'_, AppState>,
     limit: Option<usize>,
-) -> Result<yixin_app::StoreQualityReport, String> {
+) -> Result<yixin_arbitrage_app::StoreQualityReport, String> {
     let service = state.data();
     let control = task_control(&app, "validate");
     let inner = control.clone();
@@ -163,7 +163,7 @@ pub(crate) fn dataset_readiness(
     period: String,
     from: Option<String>,
     to: Option<String>,
-) -> Result<yixin_app::DatasetReadiness, String> {
+) -> Result<yixin_arbitrage_app::DatasetReadiness, String> {
     let from = parse_opt_date(from, "起始日期")?;
     let to = parse_opt_date(to, "结束日期")?;
     state
@@ -176,7 +176,7 @@ pub(crate) fn dataset_readiness(
 #[tauri::command]
 pub(crate) fn tick_overview(
     state: State<'_, AppState>,
-) -> Result<Vec<yixin_app::TickDayInfo>, String> {
+) -> Result<Vec<yixin_arbitrage_app::TickDayInfo>, String> {
     state.data().tick_overview().map_err(err)
 }
 
@@ -184,7 +184,7 @@ pub(crate) fn tick_overview(
 #[tauri::command]
 pub(crate) fn list_dataset_infos(
     state: State<'_, AppState>,
-) -> Result<Vec<yixin_app::DatasetDetail>, String> {
+) -> Result<Vec<yixin_arbitrage_app::DatasetDetail>, String> {
     state.data().dataset_infos().map_err(err)
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn delete_dataset(
     state: State<'_, AppState>,
     instrument: String,
     period: String,
-) -> Result<yixin_app::DeleteReport, String> {
+) -> Result<yixin_arbitrage_app::DeleteReport, String> {
     let report = state
         .data()
         .delete_dataset(&instrument, &period)
@@ -219,7 +219,7 @@ pub(crate) fn delete_dataset_range(
     from: Option<String>,
     to: Option<String>,
     dry_run: Option<bool>,
-) -> Result<yixin_app::DeleteReport, String> {
+) -> Result<yixin_arbitrage_app::DeleteReport, String> {
     let from = parse_opt_date(from, "起始日期")?;
     let to = parse_opt_date(to, "结束日期")?;
     let dry_run = dry_run.unwrap_or(false);
@@ -248,7 +248,7 @@ pub(crate) fn clear_all_data(
     state: State<'_, AppState>,
     scope: Option<String>,
     dry_run: Option<bool>,
-) -> Result<yixin_app::ClearReport, String> {
+) -> Result<yixin_arbitrage_app::ClearReport, String> {
     let scope = scope.unwrap_or_else(|| "all".to_string());
     let dry_run = dry_run.unwrap_or(false);
     let normalized = scope.trim().to_ascii_lowercase();
@@ -280,7 +280,7 @@ pub(crate) fn export_dataset(
     from: Option<String>,
     to: Option<String>,
     path: Option<String>,
-) -> Result<yixin_app::ExportReport, String> {
+) -> Result<yixin_arbitrage_app::ExportReport, String> {
     let from = parse_opt_date(from, "起始日期")?;
     let to = parse_opt_date(to, "结束日期")?;
     let path = path
@@ -310,7 +310,7 @@ pub(crate) async fn generate_mock(
     bars: usize,
     start: Option<String>,
     seed: Option<u64>,
-) -> Result<yixin_app::DataResponse, String> {
+) -> Result<yixin_arbitrage_app::DataResponse, String> {
     let start = match start.as_deref().filter(|s| !s.is_empty()) {
         Some(s) => Some(
             chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
@@ -323,7 +323,7 @@ pub(crate) async fn generate_mock(
     let inner = control.clone();
     let ins = instrument.clone();
     let per = period.clone();
-    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+    let result = spawn_blocking(move || -> yixin_arbitrage_app::AppResult<DataResponse> {
         inner.check_cancel()?;
         inner.progress(0, 1, format!("{ins}/{per}"), 0);
         service.generate_daily(&ins, &per, bars, start, seed.unwrap_or(42))
@@ -350,12 +350,12 @@ pub(crate) async fn import_csv(
     instrument: String,
     period: String,
     path: String,
-) -> Result<yixin_app::DataResponse, String> {
+) -> Result<yixin_arbitrage_app::DataResponse, String> {
     let service = state.data();
     let control = task_control(&app, "import_csv");
     let inner = control.clone();
     // CSV 解析与落盘是 CPU/IO 密集操作，放到阻塞线程池执行。
-    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+    let result = spawn_blocking(move || -> yixin_arbitrage_app::AppResult<DataResponse> {
         service.import_csv_with(&instrument, &period, Path::new(&path), Some(&inner))
     })
     .await
@@ -407,7 +407,7 @@ pub(crate) async fn import_history(
     source: String,
     start: Option<String>,
     end: Option<String>,
-) -> Result<yixin_app::DataResponse, String> {
+) -> Result<yixin_arbitrage_app::DataResponse, String> {
     let parse_date = |s: &Option<String>| -> Result<Option<chrono::NaiveDate>, String> {
         match s.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             Some(v) => chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
@@ -421,7 +421,7 @@ pub(crate) async fn import_history(
     let service = state.data();
     let control = task_control(&app, "import_history");
     let inner = control.clone();
-    let result = spawn_blocking(move || -> yixin_app::AppResult<DataResponse> {
+    let result = spawn_blocking(move || -> yixin_arbitrage_app::AppResult<DataResponse> {
         service.import_history_with(&instrument, &period, &source, start, end, Some(&inner))
     })
     .await
@@ -444,13 +444,13 @@ pub(crate) async fn update_from_sina(
     state: State<'_, AppState>,
     instrument: String,
     period: String,
-) -> Result<yixin_app::SinaUpdate, String> {
+) -> Result<yixin_arbitrage_app::SinaUpdate, String> {
     let service = state.data();
     let control = task_control(&app, "update");
     let inner = control.clone();
     let ins = instrument.clone();
     let per = period.clone();
-    let result = spawn_blocking(move || -> yixin_app::AppResult<SinaUpdate> {
+    let result = spawn_blocking(move || -> yixin_arbitrage_app::AppResult<SinaUpdate> {
         inner.check_cancel()?;
         inner.progress(0, 1, format!("{ins}/{per}"), 0);
         let report = service.update_from_sina(&ins, &per)?;
@@ -476,7 +476,7 @@ pub(crate) fn list_contracts(
     state: State<'_, AppState>,
     exchange: String,
     product: String,
-) -> Result<Vec<yixin_app::ContractRow>, String> {
+) -> Result<Vec<yixin_arbitrage_app::ContractRow>, String> {
     state
         .data()
         .list_contracts(&exchange, &product)

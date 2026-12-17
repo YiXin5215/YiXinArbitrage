@@ -17,7 +17,7 @@ Rust 编写的期货套利交易系统：**两腿对齐 → 价差统计 → 套
 
 ## 亮点
 
-- **监控与回测同一套口径**：价差预览（`ArbitrageService`）与三条内置套利策略都走 `yixin_arbitrage::pair` 原语——监控曲线上读到的 z，就是回测里触发开平仓的那个 z，不会出现「看板一套、回测一套」。
+- **监控与回测同一套口径**：价差预览（`ArbitrageService`）与三条内置套利策略都走 `yixin_arbitrage_spread::pair` 原语——监控曲线上读到的 z，就是回测里触发开平仓的那个 z，不会出现「看板一套、回测一套」。
 - **三条内置套利策略**：`spread`（z-score 均值回归）、`spread_ols`（OLS / Kalman 流式 β 残差）、`spread_fixed`（固定价差阈值），差异只留在信号单位与手数缩放上。
 - **两种价差空间**：`linear`（A − βB）与 `log`（ln A − ln B）；量级不同的两腿（螺纹 / 热卷、股指）用比值口径更稳，非法价格直接作废该样本而不是错位对齐。
 - **风控写进策略**：协整门禁 `coint_t`、半衰期上限、最大持仓天数、冷却期、最大亏损、手数上限，参数缺省即生效。
@@ -86,7 +86,7 @@ crates/
   app/                  应用框架：配置/DTO/路径/数据服务 + 模块注册框架（Module / StrategyFactory）
   mod-strategy-trading/ 策略交易模块：策略管理、回测、优化、实盘交易与合规（策略端使用）
   mod-arbitrage/        套利模块：价差预览服务与套利策略工厂
-  cli/                  命令行入口（`yixin`）
+  cli/                  命令行入口（`yixin-arbitrage`）
 src-tauri/              套利桌面端 Tauri 2 应用壳 `YiXinArbitrage`（独立工作区，feature `ctp`）
 ui/                     React + TypeScript 前端（双入口：index.html 策略端 / arbitrage.html 套利端）
 config/                 app.toml（策略端）/ app.arbitrage.toml（套利端）/ instruments.toml / products.toml / trading_calendar.toml
@@ -113,69 +113,69 @@ CI 在 `windows-latest` 上验证 Rust 工作区与前端构建；Linux / macOS 
 cargo build --workspace
 
 # 生成 500 根确定性模拟日线
-cargo run -p yixin-cli -- synth --instrument rb --bars 500
+cargo run -p yixin-arbitrage-cli -- synth --instrument rb --bars 500
 
 # 双均线回测，终端直接打印绩效
-cargo run -p yixin-cli -- backtest --instrument rb --strategy sma --fast 5 --slow 20 --lots 1
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --strategy sma --fast 5 --slow 20 --lots 1
 ```
 
 其余常用命令：
 
 ```powershell
 # 完整结果：逐 bar 权益 + 成交明细（JSON）
-cargo run -p yixin-cli -- backtest --instrument rb --full
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --full
 
 # 网格优化，按 卡玛 → 夏普 → 年化 排序
-cargo run -p yixin-cli -- optimize --instrument rb --fast 3,5,8,13 --slow 20,40,60 --top 10
+cargo run -p yixin-arbitrage-cli -- optimize --instrument rb --fast 3,5,8,13 --slow 20,40,60 --top 10
 
 # walk-forward：前 70% 调参、后 30% 验证，按样本外表现排序
-cargo run -p yixin-cli -- optimize --instrument rb --strategy sma --fast 3,5,8 --slow 20,40 --split 0.7
+cargo run -p yixin-arbitrage-cli -- optimize --instrument rb --strategy sma --fast 3,5,8 --slow 20,40 --split 0.7
 
 # 多折滚动 WFO + 参数平原热力图（着色指标 calmar/sharpe/return/drawdown/profit_factor）
-cargo run -p yixin-cli -- optimize --instrument rb --strategy sma --fast 3,5,10 --slow 20,40,60 `
+cargo run -p yixin-arbitrage-cli -- optimize --instrument rb --strategy sma --fast 3,5,10 --slow 20,40,60 `
   --split 0.6 --folds 3 --heatmap fast,slow --metric sharpe --out output\heatmap.html
 
 # 双腿时序偏差：后一腿晚 1 个撮合机会成交，并多付 1 tick 滑点
-cargo run -p yixin-cli -- backtest --instrument SHFE.rb --strategy spread `
+cargo run -p yixin-arbitrage-cli -- backtest --instrument SHFE.rb --strategy spread `
   --leg-a SHFE.rb --leg-b SHFE.hc --leg-delay 1 --leg-delay-slip 1
 
 # 通道突破与脚本策略
-cargo run -p yixin-cli -- backtest --instrument rb --strategy breakout --entry 20 --exit 10
-cargo run -p yixin-cli -- backtest --instrument rb --strategy script:donchian_breakout
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --strategy breakout --entry 20 --exit 10
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --strategy script:donchian_breakout
 
 # 多合约组合回测
-cargo run -p yixin-cli -- backtest --instrument rb --instruments rb,hc --strategy sma
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --instruments rb,hc --strategy sma
 
 # 导出自包含 HTML 报告（默认写入 output/）
-cargo run -p yixin-cli -- backtest --instrument rb --strategy breakout --report
-cargo run -p yixin-cli -- report --instrument rb --strategy sma --out output\rb.html
+cargo run -p yixin-arbitrage-cli -- backtest --instrument rb --strategy breakout --report
+cargo run -p yixin-arbitrage-cli -- report --instrument rb --strategy sma --out output\rb.html
 
 # 套利报告：额外带价差/z-score 曲线、双腿持仓与成本拆解
-cargo run -p yixin-cli -- report --strategy spread --leg-a SHFE.rb --leg-b SHFE.hc --window 30
+cargo run -p yixin-arbitrage-cli -- report --strategy spread --leg-a SHFE.rb --leg-b SHFE.hc --window 30
 
 # 数据质量体检 / 数据集列表 / 脚本列表
-cargo run -p yixin-cli -- quality --instrument rb
-cargo run -p yixin-cli -- data
-cargo run -p yixin-cli -- strategies
+cargo run -p yixin-arbitrage-cli -- quality --instrument rb
+cargo run -p yixin-arbitrage-cli -- data
+cargo run -p yixin-arbitrage-cli -- strategies
 ```
 
 套利策略（`spread` / `spread_ols` / `spread_fixed`）同样走命令行，与桌面端共用同一份策略实现：
 
 ```powershell
 # z-score 均值回归：默认 window 60 / entry_z 2 / exit_z 0.5 / stop_z 4
-cargo run -p yixin-cli -- backtest --strategy spread --leg-a rb --leg-b hc `
+cargo run -p yixin-arbitrage-cli -- backtest --strategy spread --leg-a rb --leg-b hc `
   --window 60 --entry-z 2 --exit-z 0.5 --stop-z 4 --price-space log
 
 # OLS / Kalman 动态 β + 协整与半衰期门禁
-cargo run -p yixin-cli -- backtest --strategy spread_ols --leg-a rb --leg-b hc `
+cargo run -p yixin-arbitrage-cli -- backtest --strategy spread_ols --leg-a rb --leg-b hc `
   --window 60 --max-half-life 20 --coint-t -2.86 --kalman-q 0.02
 
 # 固定价差阈值（只支持 linear 口径）
-cargo run -p yixin-cli -- backtest --strategy spread_fixed --leg-a rb --leg-b hc `
+cargo run -p yixin-arbitrage-cli -- backtest --strategy spread_fixed --leg-a rb --leg-b hc `
   --entry-spread 80 --exit-spread 10 --stop-spread 200
 
 # 套利参数优化：--grid 指定任意参数轴（可重复），未给 --grid 时直接报错
-cargo run -p yixin-cli -- optimize --strategy spread --leg-a rb --leg-b hc `
+cargo run -p yixin-arbitrage-cli -- optimize --strategy spread --leg-a rb --leg-b hc `
   --grid window=30,60,90 --grid entry_z=1.5,2,2.5 --split 0.7
 ```
 
@@ -189,10 +189,10 @@ cargo run -p yixin-cli -- optimize --strategy spread --leg-a rb --leg-b hc `
 
 ```powershell
 # 两两做「差分相关 + 协整 t + 半衰期」检验，按综合分排序
-cargo run -p yixin-cli -- scan --instruments rb,hc,i,j --window 60 --min-bars 120 --top 10
+cargo run -p yixin-arbitrage-cli -- scan --instruments rb,hc,i,j --window 60 --min-bars 120 --top 10
 
 # 以 JSON 输出，便于脚本串联
-cargo run -p yixin-cli -- scan --instruments rb,hc,i,j --window 60 --json
+cargo run -p yixin-arbitrage-cli -- scan --instruments rb,hc,i,j --window 60 --json
 ```
 
 表格各列：`corr` 为一阶差分相关（`linear` 用价格变化、`log` 用收益率），`beta` 为 OLS 对冲比，
@@ -201,7 +201,7 @@ cargo run -p yixin-cli -- scan --instruments rb,hc,i,j --window 60 --json
 先滤掉弱相关对，`--min-bars` 默认取 `window × 2`。扫出的候选可直接接回测：
 
 ```powershell
-cargo run -p yixin-cli -- backtest --strategy spread_ols --leg-a rb --leg-b hc --window 60
+cargo run -p yixin-arbitrage-cli -- backtest --strategy spread_ols --leg-a rb --leg-b hc --window 60
 ```
 
 > 输入既可以写品种级主连（`SHFE.rb`、`SHFE.hc`，由同品种具体合约拼接），也可以直接写具体合约（`SHFE.rb2601`）；
@@ -211,10 +211,10 @@ cargo run -p yixin-cli -- backtest --strategy spread_ols --leg-a rb --leg-b hc -
 导入 CSV（列：`date[,time],open,high,low,close,volume[,open_interest]`）：
 
 ```powershell
-cargo run -p yixin-cli -- import --instrument rb --csv D:\data\rb_1d.csv
+cargo run -p yixin-arbitrage-cli -- import --instrument rb --csv D:\data\rb_1d.csv
 ```
 
-> 套利策略（`spread` / `spread_ols` / `spread_fixed`）在桌面端「套利」页做参数表单、成对下单与持仓管理，在命令行做批量回测与调参；两侧共用 `yixin_arbitrage::pair` 的同一套口径。
+> 套利策略（`spread` / `spread_ols` / `spread_fixed`）在桌面端「套利」页做参数表单、成对下单与持仓管理，在命令行做批量回测与调参；两侧共用 `yixin_arbitrage_spread::pair` 的同一套口径。
 
 ## 桌面端（套利端）
 
@@ -260,7 +260,7 @@ npm --prefix ui run dev   # 打开 http://localhost:5173/arbitrage.html
 
 ```powershell
 # 需要 MSVC（或 MinGW）与 CTP API 头文件/库
-cargo build -p yixin-gateway-ctp --features ctp
+cargo build -p yixin-arbitrage-gateway-ctp --features ctp
 cd src-tauri; cargo build --features ctp
 ```
 

@@ -16,7 +16,7 @@ use yixin_core::{
     Bar, Direction, InstrumentId, InstrumentSpec, Money, Offset, Order, OrderId, OrderRequest,
     OrderStatus, OrderUpdate, Price, Side, SpecSource, Tick, Trade,
 };
-use yixin_risk::{RiskContext, RiskEngine};
+use yixin_arbitrage_risk::{RiskContext, RiskEngine};
 use yixin_strategy::{OrderView, Strategy, StrategyCtx};
 
 use crate::account_book::AccountBook;
@@ -585,7 +585,11 @@ mod tests {
             ctx.subscribe("SHFE.rb".parse().unwrap());
             Ok(())
         }
-        fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+        fn on_bar(
+            &mut self,
+            ctx: &mut StrategyCtx,
+            _bar: &Bar,
+        ) -> yixin_strategy::Result<()> {
             let id: InstrumentId = "SHFE.rb".parse().unwrap();
             if self.i == 1 {
                 ctx.buy(&id, 1, yixin_core::OrderType::Market, None);
@@ -651,7 +655,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if self.0 == 1 {
                     let id: InstrumentId = "SHFE.rb".parse().unwrap();
                     ctx.buy(&id, 50, yixin_core::OrderType::Market, None);
@@ -704,7 +712,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if self.i == 1 {
                     let id: InstrumentId = "SHFE.rb".parse().unwrap();
                     ctx.limit_iceberg(&id, Direction::Buy, Offset::Open, 10, Price(3005), 3);
@@ -753,7 +765,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if self.i == 1 {
                     let id: InstrumentId = "SHFE.rb".parse().unwrap();
                     let expire = NaiveDate::from_ymd_opt(2026, 11, 13)
@@ -845,7 +861,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if !self.0 {
                     self.0 = true;
                     let id: InstrumentId = "SHFE.rb".parse().unwrap();
@@ -922,7 +942,11 @@ mod tests {
             fn on_init(&mut self, _ctx: &mut StrategyCtx) -> yixin_strategy::Result<()> {
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 let id: InstrumentId = "SHFE.rb".parse().unwrap();
                 if self.n == 0 {
                     ctx.close_long(&id, 1, yixin_core::OrderType::Market, None);
@@ -998,7 +1022,11 @@ mod tests {
                 }
                 Ok(())
             }
-            fn on_bar(&mut self, _ctx: &mut StrategyCtx, bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                _ctx: &mut StrategyCtx,
+                bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 self.bars.push((
                     bar.high.ticks(),
                     bar.low.ticks(),
@@ -1064,7 +1092,11 @@ mod tests {
                 }
                 Ok(())
             }
-            fn on_bar(&mut self, _ctx: &mut StrategyCtx, bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                _ctx: &mut StrategyCtx,
+                bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 self.bars.lock().unwrap().push((
                     bar.high.ticks(),
                     bar.low.ticks(),
@@ -1203,16 +1235,17 @@ mod tests {
             ..spec()
         };
         let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-        let strategy = yixin_arbitrage::SpreadStrategy::new(yixin_arbitrage::SpreadParams {
-            leg_a: "rb".into(),
-            leg_b: "hc".into(),
-            window: 10,
-            entry_z: 2.0,
-            exit_z: 0.5,
-            lots: 1,
-            ..Default::default()
-        })
-        .unwrap();
+        let strategy =
+            yixin_arbitrage_spread::SpreadStrategy::new(yixin_arbitrage_spread::SpreadParams {
+                leg_a: "rb".into(),
+                leg_b: "hc".into(),
+                window: 10,
+                entry_z: 2.0,
+                exit_z: 0.5,
+                lots: 1,
+                ..Default::default()
+            })
+            .unwrap();
         let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
 
         // rb - hc 的价差先窄幅波动（0/10），随后跳升到 60 再回落到 5，
@@ -1253,7 +1286,11 @@ mod tests {
                 ctx.subscribe("SHFE.hc".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if !self.fired {
                     self.fired = true;
                     let a: InstrumentId = "SHFE.rb".parse().unwrap();
@@ -1325,7 +1362,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, _ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                _ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 Ok(())
             }
             fn variables(&self) -> Vec<(String, String)> {
@@ -1369,16 +1410,18 @@ mod tests {
             ..spec()
         };
         let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-        let strategy = yixin_arbitrage::SpreadOlsStrategy::new(yixin_arbitrage::SpreadOlsParams {
-            leg_a: "rb".into(),
-            leg_b: "hc".into(),
-            window: 12, // 12 = 3 个完整 4 周期噪声块，OLS 估计出的 beta 恰为 2.0
-            entry_z: 2.0,
-            exit_z: 1.5,
-            lots: 1,
-            max_lots: 10,
-            ..Default::default()
-        })
+        let strategy = yixin_arbitrage_spread::SpreadOlsStrategy::new(
+            yixin_arbitrage_spread::SpreadOlsParams {
+                leg_a: "rb".into(),
+                leg_b: "hc".into(),
+                window: 12, // 12 = 3 个完整 4 周期噪声块，OLS 估计出的 beta 恰为 2.0
+                entry_z: 2.0,
+                exit_z: 1.5,
+                lots: 1,
+                max_lots: 10,
+                ..Default::default()
+            },
+        )
         .unwrap();
         let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
 
@@ -1439,8 +1482,8 @@ mod tests {
             ..spec()
         };
         let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-        let strategy =
-            yixin_arbitrage::SpreadFixedStrategy::new(yixin_arbitrage::SpreadFixedParams {
+        let strategy = yixin_arbitrage_spread::SpreadFixedStrategy::new(
+            yixin_arbitrage_spread::SpreadFixedParams {
                 leg_a: "rb".into(),
                 leg_b: "hc".into(),
                 entry_spread: 50.0,
@@ -1449,8 +1492,9 @@ mod tests {
                 slippage_ticks: 0,
                 fee_per_lot: 0.0,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
 
         let mut bars = Vec::new();
@@ -1494,8 +1538,8 @@ mod tests {
             ..spec()
         };
         let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-        let strategy =
-            yixin_arbitrage::SpreadFixedStrategy::new(yixin_arbitrage::SpreadFixedParams {
+        let strategy = yixin_arbitrage_spread::SpreadFixedStrategy::new(
+            yixin_arbitrage_spread::SpreadFixedParams {
                 leg_a: "rb".into(),
                 leg_b: "hc".into(),
                 entry_spread: 50.0,
@@ -1505,8 +1549,9 @@ mod tests {
                 slippage_ticks: 0,
                 fee_per_lot: 0.0,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
 
         // 与 z-score 测试同一份数据：价差 0/10 窄幅震荡，随后跳到 60
@@ -1552,8 +1597,8 @@ mod tests {
             ..spec()
         };
         let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-        let strategy =
-            yixin_arbitrage::SpreadFixedStrategy::new(yixin_arbitrage::SpreadFixedParams {
+        let strategy = yixin_arbitrage_spread::SpreadFixedStrategy::new(
+            yixin_arbitrage_spread::SpreadFixedParams {
                 leg_a: "rb".into(),
                 leg_b: "hc".into(),
                 entry_spread: entry,
@@ -1565,8 +1610,9 @@ mod tests {
                 slippage_ticks: 0,
                 fee_per_lot: 0.0,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
         let bars: Vec<Bar> = spreads
             .iter()
@@ -1662,9 +1708,18 @@ mod tests {
                 ctx.subscribe("SHFE.au".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if self.bought.insert(bar.instrument.clone()) {
-                    ctx.buy(&bar.instrument, 1, yixin_core::OrderType::Market, None);
+                    ctx.buy(
+                        &bar.instrument,
+                        1,
+                        yixin_core::OrderType::Market,
+                        None,
+                    );
                 }
                 Ok(())
             }
@@ -1765,7 +1820,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 let id: InstrumentId = "SHFE.rb".parse().unwrap();
                 if self.i == 0 {
                     // bar1 信号 → bar2 开盘 3000 成交
@@ -1838,7 +1897,11 @@ mod tests {
                 self.n += 1;
                 Ok(())
             }
-            fn on_bar(&mut self, _ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                _ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 Ok(())
             }
         }
@@ -1883,7 +1946,11 @@ mod tests {
                 ctx.subscribe("SHFE.rb".parse().unwrap());
                 Ok(())
             }
-            fn on_bar(&mut self, ctx: &mut StrategyCtx, _bar: &Bar) -> yixin_strategy::Result<()> {
+            fn on_bar(
+                &mut self,
+                ctx: &mut StrategyCtx,
+                _bar: &Bar,
+            ) -> yixin_strategy::Result<()> {
                 if self.i == 1 {
                     // bar2 挂限价买 @2990（低于市价不会成交），有效期到 bar4 时刻
                     let expire = NaiveDate::from_ymd_opt(2026, 11, 13)

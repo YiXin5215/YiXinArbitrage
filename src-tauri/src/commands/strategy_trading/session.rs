@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
-use yixin_app::SessionRequest;
+use yixin_arbitrage_app::SessionRequest;
 use yixin_core::SpecSource;
-use yixin_engine::LiveSnapshot;
-use yixin_gateway_ctp::{CtpMdConfig, CtpTdConfig, MdGateway, TdSnapshot};
-use yixin_mod_strategy_trading::{PositionStore, ReconcileReport, TradingService};
+use yixin_arbitrage_engine::LiveSnapshot;
+use yixin_arbitrage_gateway_ctp::{CtpMdConfig, CtpTdConfig, MdGateway, TdSnapshot};
+use yixin_arbitrage_mod_strategy_trading::{PositionStore, ReconcileReport, TradingService};
 
 use crate::startup::flow_tag;
 use crate::state::{append_live_bar, err, AppState};
@@ -145,12 +145,12 @@ pub(crate) fn start_paper(
     // 其余周期走 bar 回放——主合约过数据门禁，其余订阅合约缺数据自动跳过；
     // 流速夹取到安全区间。
     let (bars, ticks, interval) = if req.period.trim().eq_ignore_ascii_case("tick") {
-        let plan = yixin_mod_strategy_trading::ReplayService::new(backtest)
+        let plan = yixin_arbitrage_mod_strategy_trading::ReplayService::new(backtest)
             .plan_ticks(&req, interval_ms)
             .map_err(err)?;
         (Vec::new(), Some(plan.ticks), plan.interval_ms)
     } else {
-        let plan = yixin_mod_strategy_trading::ReplayService::new(backtest)
+        let plan = yixin_arbitrage_mod_strategy_trading::ReplayService::new(backtest)
             .plan(&req, interval_ms)
             .map_err(err)?;
         (plan.bars, None, plan.interval_ms)
@@ -182,13 +182,13 @@ pub(crate) fn start_paper(
     // 线程循环、停止标志与槽位清理都在模块内，壳层只负责把通知转成事件。
     let emit_snapshot = app.clone();
     let emit_error = app.clone();
-    yixin_mod_strategy_trading::spawn_replay(
+    yixin_arbitrage_mod_strategy_trading::spawn_replay(
         trading,
         stop,
         bars,
         ticks.unwrap_or_default(),
         interval,
-        yixin_mod_strategy_trading::SessionEvents {
+        yixin_arbitrage_mod_strategy_trading::SessionEvents {
             on_snapshot: Box::new(move |snapshot| {
                 let _ = emit_snapshot.emit("trading-snapshot", snapshot);
             }),
@@ -225,7 +225,7 @@ pub(crate) async fn stop_trading(state: State<'_, AppState>) -> Result<(), Strin
     tracing::info!("收到停止指令，等待交易会话收尾");
     // 停止要等会话线程登出并释放网关，放到阻塞线程池执行，界面保持可交互。
     let stopped = tauri::async_runtime::spawn_blocking(move || {
-        yixin_mod_strategy_trading::stop_and_wait(&trading, &stop, STOP_WAIT)
+        yixin_arbitrage_mod_strategy_trading::stop_and_wait(&trading, &stop, STOP_WAIT)
     })
     .await
     .map_err(|e| format!("停止任务异常：{e}"))?;

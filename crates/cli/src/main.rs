@@ -7,22 +7,24 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
-use yixin_app::modules::{Module, StrategyFactoryRegistry};
-use yixin_app::{AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, StrategyRef};
-use yixin_arbitrage::{PriceSpace, scan_pairs};
+use yixin_arbitrage_app::modules::{Module, StrategyFactoryRegistry};
+use yixin_arbitrage_app::{
+    AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, StrategyRef,
+};
 use yixin_core::{InstrumentId, ParamValue};
 use yixin_data::InstrumentSpecs;
-use yixin_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
-use yixin_mod_arbitrage::ArbitrageModule;
-use yixin_mod_strategy_trading::{
+use yixin_arbitrage_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
+use yixin_arbitrage_mod_spread::ArbitrageModule;
+use yixin_arbitrage_mod_strategy_trading::{
     BacktestService, OptimizationService, StrategyService, StrategyTradingModule,
 };
+use yixin_arbitrage_spread::{PriceSpace, scan_pairs};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "yixin",
+    name = "yixin-arbitrage",
     version,
-    about = "YiXinTrader · Rust 期货量化工具（回测/优化/模拟盘）"
+    about = "YiXinArbitrage · Rust 期货量化工具（回测/优化/模拟盘）"
 )]
 struct Cli {
     /// 工作区根目录（含 config/data/strategies）。

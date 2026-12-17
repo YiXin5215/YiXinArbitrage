@@ -7,9 +7,9 @@ use sha2::{Digest, Sha256};
 use yixin_core::ParamValue;
 use yixin_strategy::ScriptStrategy;
 
-use yixin_app::dto::{StrategyInfo, StrategyVersion};
-use yixin_app::error::{AppError, AppResult};
-use yixin_app::paths::AppPaths;
+use yixin_arbitrage_app::dto::{StrategyInfo, StrategyVersion};
+use yixin_arbitrage_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::paths::AppPaths;
 
 /* ------------------------------ 策略管理 ------------------------------ */
 

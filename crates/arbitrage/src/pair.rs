@@ -1,7 +1,7 @@
 //! 配对交易的公共内核：两腿对齐、价差统计与开平仓决策。
 //!
 //! 内置的三条套利策略（`spread` / `spread_ols` / `spread_fixed`）与套利监控
-//! （`yixin_app` 的 `spread_preview`）都走本模块，避免"回测算一套口径、监控画
+//! （`yixin_arbitrage_app` 的 `spread_preview`）都走本模块，避免"回测算一套口径、监控画
 //! 另一套口径"的静默漂移：同一份数据在两边算出的价差、均值、标准差和 z 必须一致。
 //!
 //! 三条策略的差异只留在信号单位（z 或绝对价差）、手数缩放与日志文案上，
@@ -1412,7 +1412,9 @@ pub fn close_pair(
 mod tests {
     use super::*;
     use chrono::{NaiveDate, NaiveDateTime};
-    use yixin_core::{Account, Bar, Direction, Money, Offset, OrderStatus, Position, Price, Side};
+    use yixin_core::{
+        Account, Bar, Direction, Money, Offset, OrderStatus, Position, Price, Side,
+    };
 
     use yixin_strategy::OrderView;
 

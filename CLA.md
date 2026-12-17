@@ -19,7 +19,7 @@ I have read the CLA Document and I hereby sign the CLA
 - **"你"**：签署本协议的自然人；若代表公司或其他组织签署，则指该主体。
 - **"贡献"**：你以任何形式提交给本项目的原创成果，包括但不限于 Pull Request、补丁、以及 Issue 或讨论区中建议被采纳的代码片段。
 - **"维护者"**：本项目版权持有人及其书面指定的管理者。
-- **"本项目"**：YiXinTrader 仓库及其派生发行版。
+- **"本项目"**：YiXinArbitrage 仓库及其派生发行版。
 
 ### 2. 版权许可授予
 
@@ -75,7 +75,7 @@ I have read the CLA Document and I hereby sign the CLA
 
 **Contributor License Agreement v1.0** — the Chinese text above is the operative version; this English translation is provided for convenience.
 
-By submitting a contribution to YiXinTrader (the "Project"), you agree to the following:
+By submitting a contribution to YiXinArbitrage (the "Project"), you agree to the following:
 
 1. **Copyright License.** You grant the Maintainer a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute your contributions. This expressly includes the right to relicense your contributions under the **AGPL-3.0-or-later** and under **any other license, including commercial or proprietary licenses**.
 

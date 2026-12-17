@@ -1,20 +1,22 @@
 //! 价差预览：两腿对齐、滚动统计与价差 K 线合成。
 //!
-//! 对齐与统计直接调用 [`yixin_arbitrage`] 的 pair 原语，与三条内置套利策略
+//! 对齐与统计直接调用 [`yixin_arbitrage_spread`] 的 pair 原语，与三条内置套利策略
 //! 是同一份算法：监控曲线上读到的 z，就是回测里触发开平仓的那个 z。
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::NaiveTime;
-use yixin_app::config::AppConfig;
-use yixin_app::dto::{SpreadLatest, SpreadPoint, SpreadPreview, SpreadPreviewRequest};
-use yixin_app::error::{AppError, AppResult};
-use yixin_app::paths::AppPaths;
-use yixin_app::services::DataService;
-use yixin_arbitrage::{KalmanBeta, PairMode, PriceSpace, align_points, pair_stats_with_beta};
+use yixin_arbitrage_app::config::AppConfig;
+use yixin_arbitrage_app::dto::{SpreadLatest, SpreadPoint, SpreadPreview, SpreadPreviewRequest};
+use yixin_arbitrage_app::error::{AppError, AppResult};
+use yixin_arbitrage_app::paths::AppPaths;
+use yixin_arbitrage_app::services::DataService;
 use yixin_core::{Bar, InstrumentId, TradingCalendar};
 use yixin_data::InstrumentSpecs;
+use yixin_arbitrage_spread::{
+    KalmanBeta, PairMode, PriceSpace, align_points, pair_stats_with_beta,
+};
 use yixin_strategy::MAX_POINTS;
 
 /// 价差窗口上限：引擎单腿只保留 [`MAX_POINTS`] 根，留一根作当前样本。
@@ -29,7 +31,8 @@ pub struct ArbitrageService {
 
 impl ArbitrageService {
     pub fn new(paths: AppPaths, specs: Arc<InstrumentSpecs>, config: AppConfig) -> Self {
-        let calendar = yixin_app::config::load_calendar(paths.calendar_file()).unwrap_or_default();
+        let calendar =
+            yixin_arbitrage_app::config::load_calendar(paths.calendar_file()).unwrap_or_default();
         Self::with_calendar(paths, specs, config, calendar)
     }
 

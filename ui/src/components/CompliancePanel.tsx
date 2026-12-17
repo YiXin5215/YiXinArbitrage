@@ -233,7 +233,7 @@ export function CompliancePanel() {
 
       <p className="muted small">
         共 {shown.length} 条（当日加载 {rows.length} 条，单次最多读 1000 条，完整数据看文件）。原始 JSONL：
-        logs/arbitrage/compliance/&lt;账户&gt;/&lt;YYYYMMDD&gt;.jsonl；运行日志：logs/arbitrage/yixinarbitrage.log.*。
+        logs/arbitrage/compliance/&lt;账户&gt;/&lt;YYYYMMDD&gt;.jsonl；运行日志：logs/arbitrage/yixin-arbitrage.log.*。
       </p>
     </>
   );

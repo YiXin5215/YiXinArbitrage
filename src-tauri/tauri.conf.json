@@ -3,6 +3,7 @@
   "productName": "YiXinArbitrage",
   "version": "0.1.0",
   "identifier": "com.yixin.arbitrage",
+  "mainBinaryName": "yixin-arbitrage-desktop",
   "build": {
     "beforeDevCommand": "npm --prefix ui run dev",
     "devUrl": "http://localhost:5173",

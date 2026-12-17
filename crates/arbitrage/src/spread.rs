@@ -5,7 +5,7 @@
 //!   价差 `A - B` 超过固定阈值开仓、回落到平仓阈值以内平仓。
 //!
 //! 两腿对齐、滚动统计与开平仓决策统一由 [`crate::pair`] 提供，套利监控
-//! （`yixin_app::spread_preview`）走的是同一份实现，不会出现两套口径。
+//! （`yixin_arbitrage_app::spread_preview`）走的是同一份实现，不会出现两套口径。
 //!
 //! 交易逻辑：价差 = A腿 - B腿（可按 `price_space` 切到对数口径）。偏离阈值时
 //! 反向开仓（卖高买低），回归后平仓；协整关系疑似断裂时由止损/超时兜底。
@@ -271,7 +271,10 @@ pub(crate) fn decision_vars(d: &PairDecision, label: &str) -> Vec<(String, Strin
         vars.push(("z".to_string(), yixin_strategy::fmt_num(d.signal)));
         vars.push(("σ".to_string(), yixin_strategy::fmt_opt(d.std)));
     }
-    vars.push((label.to_string(), yixin_strategy::fmt_num(d.value)));
+    vars.push((
+        label.to_string(),
+        yixin_strategy::fmt_num(d.value),
+    ));
     vars.push(("β".to_string(), yixin_strategy::fmt_num(d.beta)));
     if let Some(hl) = d.half_life {
         vars.push(("半衰期".to_string(), yixin_strategy::fmt_num(hl)));

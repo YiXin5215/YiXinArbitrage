@@ -2014,7 +2014,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
-name = "yixin-app"
+name = "yixin-arbitrage-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -2027,25 +2027,15 @@ dependencies = [
  "tracing",
  "ts-rs",
  "ureq",
+ "yixin-arbitrage-engine",
+ "yixin-arbitrage-risk",
  "yixin-core",
  "yixin-data",
- "yixin-engine",
- "yixin-risk",
  "yixin-strategy",
 ]
 
 [[package]]
-name = "yixin-arbitrage"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "yixin-core",
- "yixin-strategy",
-]
-
-[[package]]
-name = "yixin-cli"
+name = "yixin-arbitrage-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2054,46 +2044,17 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
- "yixin-app",
- "yixin-arbitrage",
+ "yixin-arbitrage-app",
+ "yixin-arbitrage-engine",
+ "yixin-arbitrage-mod-spread",
+ "yixin-arbitrage-mod-strategy-trading",
+ "yixin-arbitrage-spread",
  "yixin-core",
  "yixin-data",
- "yixin-engine",
- "yixin-mod-arbitrage",
- "yixin-mod-strategy-trading",
 ]
 
 [[package]]
-name = "yixin-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror",
- "toml",
- "ts-rs",
-]
-
-[[package]]
-name = "yixin-data"
-version = "0.1.0"
-dependencies = [
- "arrow",
- "chrono",
- "crossbeam-channel",
- "fs4",
- "parquet",
- "serde",
- "tempfile",
- "thiserror",
- "toml",
- "ts-rs",
- "yixin-core",
-]
-
-[[package]]
-name = "yixin-engine"
+name = "yixin-arbitrage-engine"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -2104,14 +2065,15 @@ dependencies = [
  "thiserror",
  "tracing",
  "ts-rs",
- "yixin-arbitrage",
+ "yixin-arbitrage-risk",
+ "yixin-arbitrage-spread",
  "yixin-core",
- "yixin-risk",
+ "yixin-engine",
  "yixin-strategy",
 ]
 
 [[package]]
-name = "yixin-gateway-ctp"
+name = "yixin-arbitrage-gateway-ctp"
 version = "0.1.0"
 dependencies = [
  "cc",
@@ -2126,20 +2088,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "yixin-mod-arbitrage"
+name = "yixin-arbitrage-mod-spread"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "tempfile",
- "yixin-app",
- "yixin-arbitrage",
+ "yixin-arbitrage-app",
+ "yixin-arbitrage-spread",
  "yixin-core",
  "yixin-data",
  "yixin-strategy",
 ]
 
 [[package]]
-name = "yixin-mod-strategy-trading"
+name = "yixin-arbitrage-mod-strategy-trading"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -2150,18 +2112,18 @@ dependencies = [
  "tempfile",
  "tracing",
  "ts-rs",
- "yixin-app",
+ "yixin-arbitrage-app",
+ "yixin-arbitrage-engine",
+ "yixin-arbitrage-gateway-ctp",
+ "yixin-arbitrage-mod-spread",
+ "yixin-arbitrage-risk",
  "yixin-core",
  "yixin-data",
- "yixin-engine",
- "yixin-gateway-ctp",
- "yixin-mod-arbitrage",
- "yixin-risk",
  "yixin-strategy",
 ]
 
 [[package]]
-name = "yixin-risk"
+name = "yixin-arbitrage-risk"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -2169,6 +2131,54 @@ dependencies = [
  "tracing",
  "ts-rs",
  "yixin-core",
+]
+
+[[package]]
+name = "yixin-arbitrage-spread"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "yixin-core",
+ "yixin-strategy",
+]
+
+[[package]]
+name = "yixin-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "thiserror",
+ "ts-rs",
+]
+
+[[package]]
+name = "yixin-data"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "chrono",
+ "crossbeam-channel",
+ "fs4",
+ "parquet",
+ "serde",
+ "thiserror",
+ "toml",
+ "ts-rs",
+ "yixin-core",
+]
+
+[[package]]
+name = "yixin-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "thiserror",
+ "ts-rs",
+ "yixin-core",
+ "yixin-strategy",
 ]
 
 [[package]]
