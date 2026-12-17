@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use chrono::NaiveDateTime;
 use serde::Serialize;
-use yixin_core::{Money, Position, Side};
 use yixin_arbitrage_engine::LiveSnapshot;
 use yixin_arbitrage_gateway_ctp::TdSnapshot;
+use yixin_core::{Money, Position, Side};
 
 /// 差异类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]

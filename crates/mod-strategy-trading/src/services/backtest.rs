@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yixin_core::{Bar, InstrumentId, Money, ParamValue, TradingCalendar};
-use yixin_data::InstrumentSpecs;
 use yixin_arbitrage_engine::{
     BacktestConfig, BacktestEngine, BacktestResult, ReportMeta, write_html,
 };
+use yixin_core::{Bar, InstrumentId, Money, ParamValue, TradingCalendar};
+use yixin_data::InstrumentSpecs;
 use yixin_strategy::Strategy;
 
 use super::strategy::sha256_hex;
@@ -178,12 +178,7 @@ impl BacktestService {
             {
                 continue;
             }
-            match data.continuous_result(
-                &id,
-                req.from,
-                req.to,
-                yixin_data::AdjustMode::None,
-            ) {
+            match data.continuous_result(&id, req.from, req.to, yixin_data::AdjustMode::None) {
                 Ok(res) => {
                     out.extend(
                         res.rolls

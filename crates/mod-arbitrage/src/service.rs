@@ -12,11 +12,11 @@ use yixin_arbitrage_app::dto::{SpreadLatest, SpreadPoint, SpreadPreview, SpreadP
 use yixin_arbitrage_app::error::{AppError, AppResult};
 use yixin_arbitrage_app::paths::AppPaths;
 use yixin_arbitrage_app::services::DataService;
-use yixin_core::{Bar, InstrumentId, TradingCalendar};
-use yixin_data::InstrumentSpecs;
 use yixin_arbitrage_spread::{
     KalmanBeta, PairMode, PriceSpace, align_points, pair_stats_with_beta,
 };
+use yixin_core::{Bar, InstrumentId, TradingCalendar};
+use yixin_data::InstrumentSpecs;
 use yixin_strategy::MAX_POINTS;
 
 /// 价差窗口上限：引擎单腿只保留 [`MAX_POINTS`] 根，留一根作当前样本。

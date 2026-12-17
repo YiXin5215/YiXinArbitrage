@@ -271,10 +271,7 @@ pub(crate) fn decision_vars(d: &PairDecision, label: &str) -> Vec<(String, Strin
         vars.push(("z".to_string(), yixin_strategy::fmt_num(d.signal)));
         vars.push(("σ".to_string(), yixin_strategy::fmt_opt(d.std)));
     }
-    vars.push((
-        label.to_string(),
-        yixin_strategy::fmt_num(d.value),
-    ));
+    vars.push((label.to_string(), yixin_strategy::fmt_num(d.value)));
     vars.push(("β".to_string(), yixin_strategy::fmt_num(d.beta)));
     if let Some(hl) = d.half_life {
         vars.push(("半衰期".to_string(), yixin_strategy::fmt_num(hl)));

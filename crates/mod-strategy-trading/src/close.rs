@@ -90,10 +90,7 @@ mod tests {
     use super::*;
 
     fn position(instrument: &str, today: i64, yesterday: i64) -> Position {
-        let mut p = Position::new(
-            instrument.parse().unwrap(),
-            yixin_core::Side::Long,
-        );
+        let mut p = Position::new(instrument.parse().unwrap(), yixin_core::Side::Long);
         p.today_qty = today;
         p.yesterday_qty = yesterday;
         p

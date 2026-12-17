@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use yixin_core::{Money, RuntimeCounters, TradingCalendar};
 use yixin_arbitrage_engine::{LiveConfig, StopRules};
 use yixin_arbitrage_risk::{MonitorLimits, RiskLimits};
+use yixin_core::{Money, RuntimeCounters, TradingCalendar};
 
 use crate::error::{AppError, AppResult};
 use crate::paths::AppPaths;
@@ -226,9 +226,8 @@ pub fn live_config(
     slippage_ticks: Option<i64>,
     bar_period: yixin_core::Timeframe,
 ) -> LiveConfig {
-    let products =
-        yixin_data::ProductInfos::load_or_default(paths.config_file("products.toml"))
-            .unwrap_or_default();
+    let products = yixin_data::ProductInfos::load_or_default(paths.config_file("products.toml"))
+        .unwrap_or_default();
     let sectors = products
         .all()
         .filter(|p| !p.category.trim().is_empty())

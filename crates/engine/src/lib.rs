@@ -16,7 +16,6 @@ pub mod sim;
 pub mod stats;
 pub mod stop;
 
-pub use yixin_engine::{account_book, algos, errors, matcher, specs};
 pub use account_book::AccountBook;
 pub use algos::{
     ActiveAlgo, AlgoBook, AlgoKind, AlgoRequest, AlgoSnapshot, AlgoStatus, AlgoView, next_twap_at,
@@ -49,3 +48,4 @@ pub use stats::{
     BOOTSTRAP_BLOCK, BOOTSTRAP_SAMPLES, BootstrapCI, bootstrap_ci, default_bootstrap_ci,
 };
 pub use stop::{StopLevels, StopRules};
+pub use yixin_engine::{account_book, algos, errors, matcher, specs};

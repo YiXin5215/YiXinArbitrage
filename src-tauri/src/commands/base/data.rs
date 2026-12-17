@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Emitter, State};
-use yixin_arbitrage_app::{BatchImportReport, CsvImportItem, DataResponse, DataTaskControl, SinaUpdate};
+use yixin_arbitrage_app::{
+    BatchImportReport, CsvImportItem, DataResponse, DataTaskControl, SinaUpdate,
+};
 
 use crate::state::{err, AppState};
 
@@ -53,28 +55,30 @@ fn task_control(app: &AppHandle, task: &str) -> DataTaskControl {
     let app = app.clone();
     let task = task.to_string();
     let last = Mutex::new(None::<Instant>);
-    let progress = Arc::new(move |done: usize, total: usize, current: String, failed: usize| {
-        let now = Instant::now();
-        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-        let due = last
-            .map(|t| now.duration_since(t).as_millis() >= 120)
-            .unwrap_or(true);
-        // 中间进度按 120ms 节流；最后一项（done == total）必定发送。
-        if done < total && !due {
-            return;
-        }
-        *last = Some(now);
-        let payload = DataProgress {
-            task: task.clone(),
-            done,
-            total,
-            current,
-            failed,
-        };
-        if let Err(e) = app.emit("data-progress", &payload) {
-            tracing::warn!(error = %e, "data-progress 事件广播失败");
-        }
-    });
+    let progress = Arc::new(
+        move |done: usize, total: usize, current: String, failed: usize| {
+            let now = Instant::now();
+            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+            let due = last
+                .map(|t| now.duration_since(t).as_millis() >= 120)
+                .unwrap_or(true);
+            // 中间进度按 120ms 节流；最后一项（done == total）必定发送。
+            if done < total && !due {
+                return;
+            }
+            *last = Some(now);
+            let payload = DataProgress {
+                task: task.clone(),
+                done,
+                total,
+                current,
+                failed,
+            };
+            if let Err(e) = app.emit("data-progress", &payload) {
+                tracing::warn!(error = %e, "data-progress 事件广播失败");
+            }
+        },
+    );
     DataTaskControl { cancel, progress }
 }
 

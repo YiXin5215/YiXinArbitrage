@@ -29,9 +29,13 @@ pub(crate) async fn run_backtest_source(
 ) -> Result<yixin_arbitrage_engine::BacktestResult, String> {
     let service = state.backtest();
     tauri::async_runtime::spawn_blocking(move || {
-        let run = service.run_source(&req, &source, Some(&mut |progress| {
-            let _ = app.emit("backtest-progress", &progress);
-        }));
+        let run = service.run_source(
+            &req,
+            &source,
+            Some(&mut |progress| {
+                let _ = app.emit("backtest-progress", &progress);
+            }),
+        );
         run.map_err(err)
     })
     .await

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-use yixin_core::{Bar, Tick};
 use yixin_arbitrage_engine::LiveSnapshot;
+use yixin_core::{Bar, Tick};
 
 use crate::TradingService;
 

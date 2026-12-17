@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
-use yixin_core::SpecSource;
 use yixin_arbitrage_gateway_ctp::{CtpMdConfig, GatewayError, MdGateway};
+use yixin_core::SpecSource;
 
 use crate::startup::flow_tag;
 use crate::state::{append_live_bar, AppState};
@@ -325,9 +325,9 @@ fn start_md_gateway(
                     let _ = app_for_thread.emit("md-tick", &payload);
                     if let Some(bar) = builders.get(&t.instrument).and_then(|b| b.current()) {
                         let bar_now = std::time::Instant::now();
-                        let due = last_bar_emit
-                            .get(&t.instrument)
-                            .map_or(true, |p| bar_now.duration_since(*p) >= Duration::from_secs(1));
+                        let due = last_bar_emit.get(&t.instrument).map_or(true, |p| {
+                            bar_now.duration_since(*p) >= Duration::from_secs(1)
+                        });
                         if due {
                             last_bar_emit.insert(t.instrument.clone(), bar_now);
                             let _ = app_for_thread.emit("md-bar", md_bar_payload(bar, tick_size));

@@ -52,4 +52,3 @@ pub(crate) fn names() -> &'static [&'static str] {
         "list_position_snapshots",
     ]
 }
-

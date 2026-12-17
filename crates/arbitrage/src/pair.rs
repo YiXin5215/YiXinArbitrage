@@ -1412,9 +1412,7 @@ pub fn close_pair(
 mod tests {
     use super::*;
     use chrono::{NaiveDate, NaiveDateTime};
-    use yixin_core::{
-        Account, Bar, Direction, Money, Offset, OrderStatus, Position, Price, Side,
-    };
+    use yixin_core::{Account, Bar, Direction, Money, Offset, OrderStatus, Position, Price, Side};
 
     use yixin_strategy::OrderView;
 

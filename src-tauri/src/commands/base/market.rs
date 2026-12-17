@@ -178,9 +178,8 @@ pub(crate) fn market_overview(state: State<'_, AppState>) -> Result<Vec<MarketQu
             .cmp(&b.instrument)
             .then_with(|| period_rank(&a.period).cmp(&period_rank(&b.period)))
     });
-    *OVERVIEW_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some((revision, Instant::now(), out.clone()));
+    *OVERVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((revision, Instant::now(), out.clone()));
     Ok(out)
 }
 

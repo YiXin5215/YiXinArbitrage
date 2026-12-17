@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use yixin_core::{Bar, Tick};
 use yixin_arbitrage_engine::{
     AxisSensitivity, BacktestResult, FoldResult, FoldWindow, GaConfig, Metrics, OptResult,
     aggregate, run_genetic, run_genetic_opt, run_grid, run_grid_opt, run_random, run_random_opt,
     sensitivity, walk_forward_folds,
 };
+use yixin_core::{Bar, Tick};
 
 use super::backtest::BacktestService;
 use yixin_arbitrage_app::dto::{OptimizeRequest, OptimizeResponse};

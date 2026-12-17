@@ -14,14 +14,14 @@ use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
+use yixin_arbitrage_risk::{
+    MonitorInput, MonitorLimits, RiskAlert, RiskContext, RiskEngine, RiskLimits, RiskMonitor,
+    RiskStats,
+};
 use yixin_core::{
     Account, Bar, Direction, Event, InstrumentId, Money, Offset, Order, OrderId, OrderRequest,
     OrderRouter, OrderStatus, OrderType, OrderUpdate, Position, Price, Side, SpecSource, Tick,
     Timeframe, Trade, TradingCalendar, black76_greeks, implied_volatility, years_to_expiry,
-};
-use yixin_arbitrage_risk::{
-    MonitorInput, MonitorLimits, RiskAlert, RiskContext, RiskEngine, RiskLimits, RiskMonitor,
-    RiskStats,
 };
 use yixin_strategy::{OrderView, Strategy, StrategyCtx};
 
@@ -580,11 +580,7 @@ mod tests {
             ctx.subscribe("SHFE.rb".parse().unwrap());
             Ok(())
         }
-        fn on_bar(
-            &mut self,
-            ctx: &mut StrategyCtx,
-            _b: &Bar,
-        ) -> yixin_strategy::Result<()> {
+        fn on_bar(&mut self, ctx: &mut StrategyCtx, _b: &Bar) -> yixin_strategy::Result<()> {
             let id: InstrumentId = "SHFE.rb".parse().unwrap();
             if !self.entered {
                 ctx.buy(&id, 1, OrderType::Market, None);
@@ -609,11 +605,7 @@ mod tests {
             ctx.subscribe("SHFE.rb".parse().unwrap());
             Ok(())
         }
-        fn on_bar(
-            &mut self,
-            ctx: &mut StrategyCtx,
-            _b: &Bar,
-        ) -> yixin_strategy::Result<()> {
+        fn on_bar(&mut self, ctx: &mut StrategyCtx, _b: &Bar) -> yixin_strategy::Result<()> {
             if !self.entered {
                 let id: InstrumentId = "SHFE.rb".parse().unwrap();
                 ctx.buy(&id, 1, OrderType::Market, None);
@@ -640,11 +632,7 @@ mod tests {
             ctx.subscribe("SHFE.rb".parse().unwrap());
             Ok(())
         }
-        fn on_bar(
-            &mut self,
-            _ctx: &mut StrategyCtx,
-            _b: &Bar,
-        ) -> yixin_strategy::Result<()> {
+        fn on_bar(&mut self, _ctx: &mut StrategyCtx, _b: &Bar) -> yixin_strategy::Result<()> {
             Ok(())
         }
         fn params(&self) -> std::collections::HashMap<String, f64> {
@@ -809,11 +797,7 @@ mod tests {
             ctx.subscribe("SHFE.rb".parse().unwrap());
             Ok(())
         }
-        fn on_bar(
-            &mut self,
-            _ctx: &mut StrategyCtx,
-            _b: &Bar,
-        ) -> yixin_strategy::Result<()> {
+        fn on_bar(&mut self, _ctx: &mut StrategyCtx, _b: &Bar) -> yixin_strategy::Result<()> {
             Ok(())
         }
     }
@@ -1738,11 +1722,7 @@ mod tests {
         fn on_init(&mut self, _ctx: &mut StrategyCtx) -> yixin_strategy::Result<()> {
             Ok(())
         }
-        fn on_bar(
-            &mut self,
-            _ctx: &mut StrategyCtx,
-            _b: &Bar,
-        ) -> yixin_strategy::Result<()> {
+        fn on_bar(&mut self, _ctx: &mut StrategyCtx, _b: &Bar) -> yixin_strategy::Result<()> {
             Err(yixin_strategy::StrategyError::Runtime(
                 "实例故障演练".into(),
             ))

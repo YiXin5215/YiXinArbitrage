@@ -9,11 +9,11 @@ use yixin_arbitrage_app::paths::AppPaths;
 use yixin_arbitrage_app::strategy_params::{
     numeric, over, over_count, over_i64, over_lots, over_min,
 };
-use yixin_core::ParamValue;
 use yixin_arbitrage_spread::{
     PriceSpace, SpreadFixedParams, SpreadFixedStrategy, SpreadOlsParams, SpreadOlsStrategy,
     SpreadParams, SpreadStrategy,
 };
+use yixin_core::ParamValue;
 use yixin_strategy::Strategy;
 
 /// 套利模块。
