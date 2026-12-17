@@ -282,7 +282,7 @@ $env:YIXIN_CTP_PASSWORD = "******"
 ## 配置
 
 - `config/app.arbitrage.toml`：套利端账户配置（初始资金、滑点、风控阈值、CTP 账户），不进仓库；首次使用可把 `config/app.example.toml` 复制为该文件。策略端对应文件为 `config/app.toml`
-- `config/instruments.toml`：合约规格（tick、乘数、保证金率、手续费、平今费率、交易小节）；缺省时用 `crates/data/src/specs.rs` 内置表兜底
+- `config/instruments.toml`：合约规格（tick、乘数、保证金率、手续费、平今费率、交易小节）；缺省时用 `YiXinShared/crates/data/src/specs.rs` 内置表兜底
 - `config/products.toml`：品种基本面（板块、报价单位、合约月份、最后交易日、交割方式、品种简介），由「品种」页维护
 - `config/trading_calendar.toml`：法定节假日与交易所休市日；未提供时仅按周末推断交易日
 - `config/instances.json`：策略实例持久化（套利端 / 策略端共用）
