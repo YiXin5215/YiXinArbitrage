@@ -2083,6 +2083,7 @@ dependencies = [
  "yixin-core",
  "yixin-data",
  "yixin-engine",
+ "yixin-gateway-api",
  "yixin-gateway-ctp",
  "yixin-risk",
  "yixin-strategy",
@@ -2139,6 +2140,14 @@ dependencies = [
  "yixin-core",
  "yixin-risk",
  "yixin-strategy",
+]
+
+[[package]]
+name = "yixin-gateway-api"
+version = "0.1.0"
+dependencies = [
+ "yixin-core",
+ "yixin-gateway-ctp",
 ]
 
 [[package]]
