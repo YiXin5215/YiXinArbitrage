@@ -5305,12 +5305,12 @@ dependencies = [
  "ts-rs",
  "yixin-arbitrage-app",
  "yixin-arbitrage-engine",
- "yixin-arbitrage-gateway-ctp",
  "yixin-arbitrage-mod-spread",
  "yixin-arbitrage-mod-strategy-trading",
  "yixin-arbitrage-risk",
  "yixin-core",
  "yixin-data",
+ "yixin-gateway-ctp",
 ]
 
 [[package]]
@@ -5328,21 +5328,6 @@ dependencies = [
  "yixin-core",
  "yixin-engine",
  "yixin-strategy",
-]
-
-[[package]]
-name = "yixin-arbitrage-gateway-ctp"
-version = "0.1.0"
-dependencies = [
- "cc",
- "chrono",
- "crossbeam-channel",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
- "ts-rs",
- "yixin-core",
 ]
 
 [[package]]
@@ -5370,10 +5355,10 @@ dependencies = [
  "ts-rs",
  "yixin-arbitrage-app",
  "yixin-arbitrage-engine",
- "yixin-arbitrage-gateway-ctp",
  "yixin-arbitrage-risk",
  "yixin-core",
  "yixin-data",
+ "yixin-gateway-ctp",
  "yixin-strategy",
 ]
 
@@ -5434,6 +5419,22 @@ dependencies = [
  "ts-rs",
  "yixin-core",
  "yixin-strategy",
+]
+
+[[package]]
+name = "yixin-gateway-ctp"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "chrono",
+ "crossbeam-channel",
+ "fs4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "ts-rs",
+ "yixin-core",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ use std::time::Duration;
 use chrono::{Local, NaiveTime};
 use tauri::Manager;
 use yixin_arbitrage_app::AppPaths;
-use yixin_arbitrage_gateway_ctp::CtpTdConfig;
+use yixin_gateway_ctp::CtpTdConfig;
 use yixin_arbitrage_mod_strategy_trading::fetch_ctp_instruments;
 use yixin_data::{ContractRow, InstrumentSpecs};
 

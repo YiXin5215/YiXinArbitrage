@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use crossbeam_channel::Receiver;
-use yixin_arbitrage_engine::{
+use yixin_engine::{
     AlgoRequest, BatchCancelReport, CancelScope, LiveConfig, LiveEngine, LiveSnapshot, SimRouter,
     StopLevels, StrategyInstanceView, StrategySlot,
 };
-use yixin_arbitrage_gateway_ctp::{CtpTdConfig, TdGateway, TdInstrument, TdSnapshot};
+use yixin_gateway_ctp::{CtpTdConfig, TdGateway, TdInstrument, TdSnapshot};
 use yixin_core::{
     Bar, Event, InstrumentId, OrderId, OrderRequest, OrderRouter, OrderStatus, Position, Side,
     Tick, Trade, TradingCalendar,
@@ -511,7 +511,7 @@ impl TradingService {
     }
 
     /// 热更新风控阈值：设置页保存后立即生效，无需重建会话。
-    pub fn update_risk_limits(&self, limits: yixin_arbitrage_risk::RiskLimits) -> bool {
+    pub fn update_risk_limits(&self, limits: yixin_risk::RiskLimits) -> bool {
         self.lock().update_risk_limits(limits)
     }
 
@@ -538,7 +538,7 @@ impl TradingService {
     ///
     /// 同时按 [`QUERY_INTERVAL`] 周期主动查询柜台：柜台只在登录/成交时推送
     /// 资金/持仓，长时间不查询会让本地账本停留在旧数据（假在线）。
-    /// 若超过 [`yixin_arbitrage_gateway_ctp::health::QUERY_STALE_SECS`] 没有查询成功
+    /// 若超过 [`yixin_gateway_ctp::health::QUERY_STALE_SECS`] 没有查询成功
     /// 回报，同样暂停开仓，直到查询恢复。
     pub fn sync_gateway(&self) -> AppResult<()> {
         let Some(gw) = &self.gateway else {
@@ -772,7 +772,7 @@ impl TradingService {
                 entries.push(ComplianceEntry {
                     ts: alert.ts,
                     // 重复指令单独归类，对应报告选测项「重复报单监测」。
-                    kind: if alert.code == yixin_arbitrage_risk::AlertCode::DuplicateOrderWarning {
+                    kind: if alert.code == yixin_risk::AlertCode::DuplicateOrderWarning {
                         ComplianceKind::DuplicateOrder
                     } else {
                         ComplianceKind::RiskWarn
@@ -1121,6 +1121,7 @@ mod tests {
         let equity = Money::from_yuan(100_000.0);
         let mut live = LiveSnapshot {
             strategy_instances: Vec::new(),
+            bar_period: String::new(),
             account: yixin_core::Account::new(equity),
             positions: Vec::new(),
             orders: Vec::new(),
@@ -1140,7 +1141,7 @@ mod tests {
             position_stops: Vec::new(),
             algos: Vec::new(),
             portfolio_greeks: Vec::new(),
-            costs: yixin_arbitrage_engine::CostBreakdown {
+            costs: yixin_engine::CostBreakdown {
                 commission: Money::ZERO,
                 slippage: Money::ZERO,
                 realized: Money::ZERO,

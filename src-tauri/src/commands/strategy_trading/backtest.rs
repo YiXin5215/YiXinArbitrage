@@ -12,7 +12,7 @@ use crate::state::{err, AppState};
 pub(crate) async fn run_backtest(
     state: State<'_, AppState>,
     req: BacktestRequest,
-) -> Result<yixin_arbitrage_engine::BacktestResult, String> {
+) -> Result<yixin_engine::BacktestResult, String> {
     let service = state.backtest();
     tauri::async_runtime::spawn_blocking(move || service.run(&req).map_err(err))
         .await
@@ -26,7 +26,7 @@ pub(crate) async fn run_backtest_source(
     state: State<'_, AppState>,
     req: BacktestRequest,
     source: String,
-) -> Result<yixin_arbitrage_engine::BacktestResult, String> {
+) -> Result<yixin_engine::BacktestResult, String> {
     let service = state.backtest();
     tauri::async_runtime::spawn_blocking(move || {
         let run = service.run_source(
@@ -34,6 +34,7 @@ pub(crate) async fn run_backtest_source(
             &source,
             Some(&mut |progress| {
                 let _ = app.emit("backtest-progress", &progress);
+                true
             }),
         );
         run.map_err(err)

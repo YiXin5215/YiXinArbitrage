@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
-use yixin_arbitrage_gateway_ctp::{CtpMdConfig, GatewayError, MdGateway};
+use yixin_gateway_ctp::{CtpMdConfig, GatewayError, MdGateway};
 use yixin_core::SpecSource;
 
 use crate::startup::flow_tag;

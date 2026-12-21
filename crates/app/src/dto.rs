@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use yixin_arbitrage_engine::{OptResult, ParamGrid};
+use yixin_engine::{OptResult, ParamGrid};
 use yixin_core::ParamValue;
 
 fn default_period() -> String {
@@ -469,7 +469,7 @@ pub struct OptimizeResponse {
     /// 参数敏感性：按参数轴聚合评分（best/mean/std），判断结果对参数的稳健性。
     #[serde(default)]
     #[ts(optional)]
-    pub sensitivity: Option<Vec<yixin_arbitrage_engine::AxisSensitivity>>,
+    pub sensitivity: Option<Vec<yixin_engine::AxisSensitivity>>,
 }
 
 /// 数据集信息。

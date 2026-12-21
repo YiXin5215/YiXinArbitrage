@@ -11,7 +11,7 @@ use yixin_arbitrage_app::modules::{Module, StrategyFactoryRegistry};
 use yixin_arbitrage_app::{
     AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, StrategyRef,
 };
-use yixin_arbitrage_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
+use yixin_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
 use yixin_arbitrage_mod_spread::ArbitrageModule;
 use yixin_arbitrage_mod_strategy_trading::{
     BacktestService, OptimizationService, StrategyService, StrategyTradingModule,
@@ -94,6 +94,9 @@ enum Command {
         /// 输出完整结果（逐 bar 权益 + 成交）。
         #[arg(long)]
         full: bool,
+        /// 输出机器可读 JSON（默认仅指标；与 --full 同用时输出完整结果），不附加人类可读行。
+        #[arg(long)]
+        json: bool,
         /// 同时导出 HTML 报告（可选自定义路径）。
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         report: Option<String>,
@@ -416,6 +419,7 @@ fn main() -> Result<()> {
             to,
             initial_balance,
             full,
+            json,
             report,
             instruments,
             spread,
@@ -443,7 +447,21 @@ fn main() -> Result<()> {
             let svc =
                 BacktestService::new(paths.clone(), specs, config).with_registry(build_registry());
             let result = svc.run(&req)?;
-            if full {
+            if json {
+                // 统一输出契约：{ schema_version, data }；data 为指标或完整结果。
+                let data = if full {
+                    serde_json::to_value(&result)?
+                } else {
+                    serde_json::to_value(&result.metrics)?
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "schema_version": 1,
+                        "data": data,
+                    }))?
+                );
+            } else if full {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
                 println!("{}", serde_json::to_string_pretty(&result.metrics)?);

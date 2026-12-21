@@ -4,7 +4,7 @@ use std::path::Path;
 
 use tauri::State;
 use yixin_arbitrage_app::AppConfig;
-use yixin_arbitrage_risk::RiskLimits;
+use yixin_risk::RiskLimits;
 
 use crate::state::{err, AppState};
 

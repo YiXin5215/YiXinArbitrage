@@ -11,8 +11,8 @@ publish.workspace = true
 yixin-core = { workspace = true }
 yixin-data = { workspace = true }
 yixin-strategy = { workspace = true }
-yixin-arbitrage-engine = { workspace = true }
-yixin-arbitrage-risk = { workspace = true }
+yixin-engine = { workspace = true }
+yixin-risk = { workspace = true }
 
 chrono = { workspace = true }
 serde = { workspace = true }

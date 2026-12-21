@@ -18,7 +18,7 @@ yixin-arbitrage-spread = { workspace = true }
 yixin-arbitrage-mod-strategy-trading = { workspace = true }
 yixin-arbitrage-mod-spread = { workspace = true }
 yixin-data = { workspace = true }
-yixin-arbitrage-engine = { workspace = true }
+yixin-engine = { workspace = true }
 
 anyhow = { workspace = true }
 clap = { workspace = true }

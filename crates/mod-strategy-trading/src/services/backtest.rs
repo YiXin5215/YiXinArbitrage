@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use yixin_arbitrage_engine::{
+use yixin_engine::{
     BacktestConfig, BacktestEngine, BacktestResult, ReportMeta, write_html,
 };
 use yixin_core::{Bar, InstrumentId, Money, ParamValue, TradingCalendar};
@@ -160,7 +160,7 @@ impl BacktestService {
     ///
     /// 落盘主连（如导入的新浪 RB0 序列）本身就是连续数据，不存在换仓，返回空。
     /// 具体合约腿也没有换仓，所以这里只对主连代码做一次拼接读取。
-    fn roll_plans(&self, req: &BacktestRequest) -> Vec<yixin_arbitrage_engine::RollPlan> {
+    fn roll_plans(&self, req: &BacktestRequest) -> Vec<yixin_engine::RollPlan> {
         let data = self.data();
         let mut out = Vec::new();
         for inst in Self::instruments_of(req) {
@@ -183,7 +183,7 @@ impl BacktestService {
                     out.extend(
                         res.rolls
                             .into_iter()
-                            .map(|r| yixin_arbitrage_engine::RollPlan {
+                            .map(|r| yixin_engine::RollPlan {
                                 trading_day: r.trading_day,
                                 from: r.from,
                                 to: r.to,
@@ -224,7 +224,7 @@ impl BacktestService {
             monte_carlo: req
                 .monte_carlo
                 .filter(|v| *v)
-                .map(|_| yixin_arbitrage_engine::MonteCarloConfig::default()),
+                .map(|_| yixin_engine::MonteCarloConfig::default()),
             ..BacktestConfig::default()
         }
     }
@@ -269,7 +269,7 @@ impl BacktestService {
         &self,
         req: &BacktestRequest,
         source: &str,
-        progress: Option<&mut dyn FnMut(yixin_arbitrage_engine::Progress)>,
+        progress: Option<&mut dyn FnMut(yixin_engine::Progress) -> bool>,
     ) -> AppResult<BacktestResult> {
         let strategy = crate::inline::compile(&req.strategy, source, &req.instrument, &req.params)?;
         if req.is_tick() {
@@ -836,7 +836,7 @@ mod tests {
             Arc::new(InstrumentSpecs::new()),
             AppConfig::default(),
         ));
-        let grid = yixin_arbitrage_engine::ParamGrid::new().axis("fast", vec![2.0]);
+        let grid = yixin_engine::ParamGrid::new().axis("fast", vec![2.0]);
         let ores = opt
             .run(&yixin_arbitrage_app::dto::OptimizeRequest {
                 base: req.clone(),

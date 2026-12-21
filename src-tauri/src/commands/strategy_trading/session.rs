@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use yixin_arbitrage_app::SessionRequest;
-use yixin_arbitrage_engine::LiveSnapshot;
-use yixin_arbitrage_gateway_ctp::{CtpMdConfig, CtpTdConfig, MdGateway, TdSnapshot};
+use yixin_engine::LiveSnapshot;
+use yixin_gateway_ctp::{CtpMdConfig, CtpTdConfig, MdGateway, TdSnapshot};
 use yixin_arbitrage_mod_strategy_trading::{PositionStore, ReconcileReport, TradingService};
 use yixin_core::SpecSource;
 
