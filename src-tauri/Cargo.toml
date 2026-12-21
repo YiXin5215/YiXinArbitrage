@@ -30,14 +30,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 
-yixin-core = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.3.0" }
-yixin-data = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.3.0" }
-yixin-gateway-ctp = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.3.0" }
-yixin-engine = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.3.0" }
+yixin-core = { git = "https://github.com/YiXin5215/YiXinShared.git", tag = "v0.4.0" }
+yixin-data = { git = "https://github.com/YiXin5215/YiXinShared.git", tag = "v0.4.0" }
+yixin-gateway-ctp = { git = "https://github.com/YiXin5215/YiXinShared.git", tag = "v0.4.0" }
+yixin-engine = { git = "https://github.com/YiXin5215/YiXinShared.git", tag = "v0.4.0" }
 yixin-arbitrage-app = { path = "../crates/app" }
 yixin-arbitrage-mod-strategy-trading = { path = "../crates/mod-strategy-trading" }
 yixin-arbitrage-mod-spread = { path = "../crates/mod-arbitrage" }
-yixin-risk = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.3.0" }
+yixin-risk = { git = "https://github.com/YiXin5215/YiXinShared.git", tag = "v0.4.0" }
 
 [features]
 # 由 `tauri dev` / `tauri build` 自动注入
@@ -54,7 +54,7 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
-[patch."file:///D:/Project/YiXinShared.git"]
+[patch."https://github.com/YiXin5215/YiXinShared.git"]
 yixin-core = { path = "../../YiXinShared/crates/core" }
 yixin-strategy = { path = "../../YiXinShared/crates/strategy" }
 yixin-data = { path = "../../YiXinShared/crates/data" }

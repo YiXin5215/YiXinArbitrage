@@ -21,6 +21,12 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Shared crate guard
+        shell: pwsh
+        run: |
+          $forbidden = @("crates/engine", "crates/risk")
+          $found = $forbidden | Where-Object { Test-Path $_ }
+          if ($found) { Write-Error "共享 crate 不得保留产品仓副本: $($found -join ', ')"; exit 1 }
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
