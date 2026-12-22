@@ -1,15 +1,3 @@
-//! 数据质量检查。
+//! 数据质量检查：由共享宏 `yixin_desktop::st_check_quality_command!` 生成。
 
-use tauri::State;
-use yixin_desktop::commands::strategy_trading::strategy as shared;
-
-use crate::state::AppState;
-
-#[tauri::command]
-pub(crate) fn check_quality(
-    state: State<'_, AppState>,
-    instrument: String,
-    period: String,
-) -> Result<yixin_data::QualityReport, String> {
-    shared::check_quality(state.core(), instrument, period)
-}
+yixin_desktop::st_check_quality_command!();
