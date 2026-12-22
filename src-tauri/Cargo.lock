@@ -5395,6 +5395,7 @@ name = "yixin-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "crossbeam-channel",
  "serde",
  "serde_json",
  "tracing",

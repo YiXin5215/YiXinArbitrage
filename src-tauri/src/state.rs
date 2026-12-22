@@ -4,11 +4,9 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use yixin_arbitrage_app::modules::StrategyFactoryRegistry;
-use yixin_arbitrage_app::SessionRequest;
 use yixin_desktop::CoreState;
-use yixin_engine::LiveConfig;
 
-pub(crate) use yixin_desktop::{append_live_bar, err};
+pub(crate) use yixin_desktop::err;
 
 /// 产品元信息：仅套利交易端。
 #[derive(Debug, Clone, Copy)]
@@ -55,14 +53,6 @@ impl AppState {
         )
     }
 
-    /// 会话启动的资金/滑点与驱动周期（套利端无账户覆盖）。
-    pub(crate) fn live_config_session(
-        &self,
-        req: &SessionRequest,
-        bar_period: yixin_core::Timeframe,
-    ) -> LiveConfig {
-        self.core.live_config_session(req, bar_period, None)
-    }
 }
 
 impl Deref for AppState {
