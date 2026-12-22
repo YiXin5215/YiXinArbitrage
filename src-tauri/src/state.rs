@@ -17,15 +17,12 @@ use yixin_data::InstrumentSpecs;
 pub struct Product {
     pub id: &'static str,
     pub name: &'static str,
-    /// 配置档案名。
-    pub profile: Option<&'static str>,
 }
 
 impl Product {
     pub const ARBITRAGE: Product = Product {
         id: "arbitrage",
         name: "套利交易",
-        profile: Some("arbitrage"),
     };
 }
 
@@ -51,7 +48,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(registry: Arc<StrategyFactoryRegistry>, product: Product) -> Self {
-        let paths = AppPaths::discover_for_gui(product.profile);
+        let paths = AppPaths::discover_for_gui(yixin_arbitrage_app::Product::Arbitrage);
         let _ = paths.ensure_dirs();
         let config = AppConfig::load_or_default(paths.app_config_file()).unwrap_or_default();
         let calendar = load_calendar(paths.calendar_file()).unwrap_or_default();
