@@ -27,7 +27,12 @@ pub(crate) fn save_config(state: State<'_, AppState>, config: AppConfig) -> Resu
         .and_then(|guard| {
             guard
                 .as_ref()
-                .map(|service| service.update_risk_limits(config.live_risk()))
+                .map(|service| {
+                    service.update_risk_limits(config.live_risk_for_product(
+                        yixin_arbitrage_app::Product::Arbitrage,
+                        None,
+                    ))
+                })
         })
         .unwrap_or(false);
     if applied {

@@ -155,6 +155,8 @@ impl AppState {
             req.initial_balance,
             req.slippage_ticks,
             bar_period,
+            None,
+            yixin_arbitrage_app::Product::Arbitrage,
         )
     }
 
