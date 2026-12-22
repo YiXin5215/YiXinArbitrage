@@ -3,6 +3,9 @@
 //! 命令按 Cargo 特性装配：实时交易、回测与基础命令常驻，价差预览属于套利模块。
 //! `generate_handler!` 是编译期宏，无法运行时合并，这里分组注册后按命令名分发。
 
+use yixin_desktop::commands::base::COMMAND_NAMES as BASE_COMMAND_NAMES;
+use yixin_desktop::commands::strategy_trading::COMMON_COMMAND_NAMES;
+
 pub(crate) mod arbitrage;
 pub(crate) mod base;
 pub(crate) mod strategy_trading;
@@ -10,87 +13,21 @@ pub(crate) mod strategy_trading;
 pub(crate) use base::*;
 pub(crate) use strategy_trading::*;
 
+/// 本产品相对共享核心追加的常驻命令。
+const EXTRA_COMMAND_NAMES: &[&str] = &["run_backtest_source"];
+
 /// 汇总本构建启用的命令名，供启动日志与 debug 自检使用。
 pub(crate) fn manifest() -> Vec<&'static str> {
-    let mut names = base::names().to_vec();
-    names.extend_from_slice(strategy_trading::names());
+    let mut names = BASE_COMMAND_NAMES.to_vec();
+    names.extend_from_slice(COMMON_COMMAND_NAMES);
+    names.extend_from_slice(EXTRA_COMMAND_NAMES);
     names.extend_from_slice(arbitrage::names());
     names
 }
 
 /// 两端共用命令：基础模块 + 实时交易/回测/数据质检。
 fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        // ---- 基础：信息 / 品种 / 配置 / 数据 / 行情 / 行情网关 ----
-        app_info,
-        list_modules,
-        system_health,
-        runtime_metrics,
-        list_instruments,
-        instrument_spec,
-        option_greeks,
-        list_products,
-        save_product,
-        load_config,
-        save_config,
-        data_revision,
-        validate_store_all,
-        dataset_readiness,
-        tick_overview,
-        list_dataset_infos,
-        delete_dataset,
-        delete_dataset_range,
-        clear_all_data,
-        export_dataset,
-        generate_mock,
-        import_csv,
-        import_csv_batch,
-        import_history,
-        update_from_sina,
-        cancel_data_task,
-        list_contracts,
-        market_overview,
-        get_market,
-        normalize_instrument,
-        list_accounts,
-        md_start,
-        md_stop,
-        md_subscribe,
-        md_unsubscribe,
-        // ---- 策略交易：数据质检 / 回测 / 实时交易 ----
-        check_quality,
-        run_backtest,
-        run_backtest_source,
-        export_report,
-        start_paper,
-        stop_trading,
-        start_ctp_trading,
-        trading_snapshot,
-        trading_poll,
-        reconcile_now,
-        place_order,
-        spawn_algo,
-        cancel_algo,
-        resume_algo,
-        portfolio_var,
-        cancel_order,
-        cancel_batch,
-        modify_order,
-        emergency_stop,
-        resume_trading,
-        close_position,
-        set_position_stop,
-        journal_index,
-        order_journal,
-        trade_journal,
-        trade_journal_export,
-        order_journal_export,
-        compliance_index,
-        compliance_day,
-        compliance_export,
-        latest_position_snapshot,
-        list_position_snapshots,
-    ]
+    yixin_desktop::shared_handler!(run_backtest_source)
 }
 
 /// 应用壳注册的命令处理器：先按命令名分发到套利命令，再落到共用命令。
