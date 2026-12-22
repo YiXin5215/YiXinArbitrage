@@ -8,7 +8,6 @@
 
 mod commands;
 mod export_bindings;
-mod lifecycle;
 mod startup;
 mod state;
 
@@ -25,7 +24,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
 pub fn init(state: &AppState) {
     startup::init_tracing(state.paths());
     // 启动/退出与上次异常退出记录：报备要求运行事件可追溯。
-    lifecycle::on_startup(state.paths());
+    yixin_desktop::lifecycle::on_startup(state.paths(), state.paths().product());
     // GUI 进程没有 stderr，panic 默认输出会静默丢失；挂上钩子写进日志文件。
     std::panic::set_hook(Box::new(|info| {
         tracing::error!(target: "panic", "{info}");
@@ -56,5 +55,5 @@ pub fn setup(app: &tauri::AppHandle, state: &AppState) {
 /// 正常退出：写 `normal_exit` 生命周期事件并清理运行标记。
 pub fn on_exit(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    lifecycle::on_exit(state.paths());
+    yixin_desktop::lifecycle::on_exit(state.paths());
 }

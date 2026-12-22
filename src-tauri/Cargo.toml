@@ -30,21 +30,22 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 
-yixin-core = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.8.1" }
-yixin-data = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.8.1" }
-yixin-gateway-ctp = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.8.1" }
-yixin-engine = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.8.1" }
+yixin-core = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
+yixin-data = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
+yixin-gateway-ctp = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
+yixin-engine = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
+yixin-desktop = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
 yixin-arbitrage-app = { path = "../crates/app" }
 yixin-arbitrage-mod-strategy-trading = { path = "../crates/mod-strategy-trading" }
 yixin-arbitrage-mod-spread = { path = "../crates/mod-arbitrage" }
-yixin-risk = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.8.1" }
+yixin-risk = { git = "file:///D:/Project/YiXinShared.git", tag = "v0.9.0" }
 
 [features]
 # 由 `tauri dev` / `tauri build` 自动注入
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 # 启用 CTP：`cargo build --features ctp`（需要 MSVC/C++ 工具链与 CTP 库）
-ctp = ["yixin-gateway-ctp/ctp"]
+ctp = ["yixin-gateway-ctp/ctp", "yixin-desktop/ctp"]
 
 # 独立 release 优化：本应用壳是独立工作区，不继承仓库根配置。
 # 不开 `panic = "abort"`：交易服务用 `catch_unwind` 隔离策略 panic。
@@ -63,3 +64,4 @@ yixin-gateway-ctp = { path = "../../YiXinShared/crates/gateway-ctp" }
 yixin-risk = { path = "../../YiXinShared/crates/risk" }
 yixin-app = { path = "../../YiXinShared/crates/app" }
 yixin-strategy-trading = { path = "../../YiXinShared/crates/strategy-trading" }
+yixin-desktop = { path = "../../YiXinShared/crates/desktop" }

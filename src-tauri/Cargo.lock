@@ -5329,6 +5329,7 @@ dependencies = [
  "yixin-arbitrage-mod-strategy-trading",
  "yixin-core",
  "yixin-data",
+ "yixin-desktop",
  "yixin-engine",
  "yixin-gateway-ctp",
  "yixin-risk",
@@ -5387,6 +5388,26 @@ dependencies = [
  "toml 1.2.1+spec-1.1.0",
  "ts-rs",
  "yixin-core",
+]
+
+[[package]]
+name = "yixin-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "ts-rs",
+ "yixin-app",
+ "yixin-core",
+ "yixin-data",
+ "yixin-engine",
+ "yixin-gateway-ctp",
+ "yixin-risk",
+ "yixin-strategy-trading",
 ]
 
 [[package]]
