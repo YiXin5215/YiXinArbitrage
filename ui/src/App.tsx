@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { Icon } from "./icons";
 import { InstrumentNamesProvider } from "./instrumentNames";
 import { applyStoredTheme, useTheme } from "./theme";
-import { useMarketFeed } from "./hooks/useMarketFeed";
+import { useMarketSync } from "./hooks/useMarketFeed";
 import type { AppInfo, InstrumentSpec } from "./types";
 import { ConfirmHost, ErrorBanner, Kbd, PageLoading, Toaster, confirmAction, toast } from "./ui";
 import { AccountManager } from "./components/AccountManager";
@@ -46,7 +46,7 @@ export default function App() {
 
   // 行情数据层放在 App 顶层：交易台各区块共享同一份实时状态，
   // 切换页面时不会重建订阅、丢失最新价/盘口/逐笔。
-  const feed = useMarketFeed({
+  useMarketSync({
     account: source === LOCAL ? undefined : source,
     instruments,
     focus,
@@ -324,7 +324,6 @@ export default function App() {
             <div className="page" key={tab}>
               {current.render({
                 source: source === LOCAL ? undefined : source,
-                feed,
                 instruments,
                 onPickSource: () => setSourcePicked(false),
               })}

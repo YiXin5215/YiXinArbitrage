@@ -14,7 +14,6 @@ export const spreadModule: ModuleDef = {
   preload: () => void import("../pages/SpreadPage"),
   render: (ctx) => (
     <SpreadPage
-      feed={ctx.feed}
       instruments={ctx.instruments}
       source={ctx.source}
       onPickSource={ctx.onPickSource}

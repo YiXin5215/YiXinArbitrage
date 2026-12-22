@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { MarketFeed } from "../hooks/useMarketFeed";
 import type { IconName } from "../icons";
 import type { InstrumentSpec } from "../types";
 
@@ -7,7 +6,6 @@ import type { InstrumentSpec } from "../types";
 export interface ModuleRenderCtx {
   /** 当前行情源账户；未选择（仅本地数据）时为 undefined。 */
   source?: string;
-  feed: MarketFeed;
   instruments: InstrumentSpec[];
   /** 请求重新选择行情源（打开账户选择弹层）。 */
   onPickSource: () => void;

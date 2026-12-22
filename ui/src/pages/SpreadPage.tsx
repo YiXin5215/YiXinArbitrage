@@ -23,7 +23,7 @@ import {
 } from "../components/Trading";
 import { errorText, num } from "../format";
 import { useInstrumentNames } from "../instrumentNames";
-import type { MarketFeed } from "../hooks/useMarketFeed";
+import { marketApi, useMarketSelector } from "../hooks/useMarketFeed";
 import { executePairOrder, type PairExecState } from "../pairExecutor";
 import {
   loadAlertPrefs,
@@ -128,18 +128,21 @@ function historyLimit(period: string): number {
 
 /** 套利工作台：多组合实时价差监控、分钟统计、成对下单与单腿补单。 */
 export default function SpreadPage({
-  feed,
   instruments,
   source,
   onPickSource,
 }: {
-  feed: MarketFeed;
   instruments: InstrumentSpec[];
   /** 当前行情源账户；undefined 表示仅本地数据（只能启动模拟盘）。 */
   source?: string;
   /** 打开账户选择弹层，切换行情源/交易账户。 */
   onPickSource?: () => void;
 }) {
+  /** 行情 store 细粒度订阅：只在本页关心的切片变化时重渲染。 */
+  const ticks = useMarketSelector((s) => s.latestTicks);
+  const quotes = useMarketSelector((s) => s.quotes);
+  const feedError = useMarketSelector((s) => s.error);
+
   const [book, setBook] = useState<SpreadBook>(() => loadBook());
   const [preview, setPreview] = useState<SpreadPreview | null>(null);
   const [history, setHistory] = useState<SpreadPreview | null>(null);
@@ -209,11 +212,8 @@ export default function SpreadPage({
   // 两腿行情走全局 feed：进入页面/组合腿变化时声明关注合约，订阅生命周期与自选一致，
   // 离开页面不取消（与交易台同一约定），由全局行情源统一管理。
   useEffect(() => {
-    feed.ensureSubscribed([...allLegs]);
-  }, [allLegs, feed.ensureSubscribed]);
-
-  /** 两腿最新行情来自全局 feed（含买卖盘），页面不再自建 tick 缓存。 */
-  const ticks = feed.latestTicks;
+    marketApi.ensureSubscribed([...allLegs]);
+  }, [allLegs]);
 
   /** 监控矩阵与组合列表专用行情：5Hz 抽样，避免两张表随 60fps tick 全量重算。 */
   const [slowTicks, setSlowTicks] = useState<Record<string, MdTick>>(ticks);
@@ -511,7 +511,7 @@ export default function SpreadPage({
     return out;
   }, [snap?.last_prices, ticks]);
 
-  const specOf = feed.specOf;
+  const specOf = marketApi.specOf;
   const { labelOf } = useInstrumentNames();
 
   /** 按代码取最新盘口：优先实时 tick，其次行情缓存；下单前校验复用。 */
@@ -526,7 +526,7 @@ export default function SpreadPage({
           limit_up: t.limit_up,
           limit_down: t.limit_down,
         };
-      const q = feed.quotes.find((x) => x.instrument === code);
+      const q = quotes.find((x) => x.instrument === code);
       return {
         last: q?.last ?? null,
         bid: null,
@@ -535,7 +535,7 @@ export default function SpreadPage({
         limit_down: null,
       };
     },
-    [ticks, feed.quotes],
+    [ticks, quotes],
   );
 
   const quoteA = useMemo(() => quoteOf(legA), [quoteOf, legA]);
@@ -737,10 +737,10 @@ export default function SpreadPage({
         const legs = [target.legA.trim(), target.legB.trim()].filter(
           (leg) => leg && !isContinuousLeg(leg),
         );
-        feed.ensureSubscribed(legs);
+        marketApi.ensureSubscribed(legs);
       }
     },
-    [feed.ensureSubscribed],
+    [],
   );
 
   const createCombo = useCallback(() => {
@@ -1125,12 +1125,12 @@ export default function SpreadPage({
         </div>
       </div>
 
-      {(error || feed.error) && (
+      {(error || feedError) && (
         <ErrorBanner
-          message={error || feed.error}
+          message={error || feedError}
           onClose={() => {
             setError("");
-            feed.setError("");
+            marketApi.setError("");
           }}
         />
       )}
@@ -1413,9 +1413,12 @@ export default function SpreadPage({
                   canTrade={canTrade}
                   onCancel={(id) => void cancel(id)}
                   toPrice={toPrice}
+                  specOf={specOf}
                 />
               )}
-              {bottom === "trades" && <TradesTable trades={legTrades} toPrice={toPrice} />}
+              {bottom === "trades" && (
+                <TradesTable trades={legTrades} toPrice={toPrice} specOf={specOf} />
+              )}
             </Card>
 
             <Card
@@ -1475,7 +1478,7 @@ export default function SpreadPage({
 
             <div className="spread-backtest-result">
               {result ? (
-                <BacktestResultView result={result} />
+                <BacktestResultView result={result} instruments={instruments} />
               ) : (
                 <Card dense title="回测结果" subtitle="区间回测的绩效、权益与成交明细">
                   <Empty
