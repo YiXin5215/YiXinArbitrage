@@ -3,20 +3,31 @@
 //! 回测/导出都是 CPU 与磁盘密集操作：命令保持 `async`，实际计算放到
 //! 阻塞线程池，避免占住 Tauri 命令线程导致整个界面无响应。
 
-use tauri::{Emitter, State};
+use tauri::State;
 use yixin_arbitrage_app::BacktestRequest;
+use yixin_desktop::commands::strategy_trading as st;
 
-use crate::state::{err, AppState};
+use yixin_desktop::DesktopHost;
+
+use crate::startup::Host;
+use crate::state::AppState;
 
 #[tauri::command]
 pub(crate) async fn run_backtest(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: BacktestRequest,
 ) -> Result<yixin_engine::BacktestResult, String> {
+    let host = Host(app);
     let service = state.backtest();
-    tauri::async_runtime::spawn_blocking(move || service.run(&req).map_err(err))
-        .await
-        .map_err(|e| format!("回测任务异常：{e}"))?
+    let cancel = state.backtest_cancel.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        st::run_backtest(&service, &cancel, &req, |progress| {
+            host.emit_event("backtest-progress", progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("回测任务异常：{e}"))?
 }
 
 /// 用编辑器里的内容临时回测（一键回测）：源码不落盘，语法错误原样回传。
@@ -27,17 +38,13 @@ pub(crate) async fn run_backtest_source(
     req: BacktestRequest,
     source: String,
 ) -> Result<yixin_engine::BacktestResult, String> {
+    let host = Host(app);
     let service = state.backtest();
+    let cancel = state.backtest_cancel.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let run = service.run_source(
-            &req,
-            &source,
-            Some(&mut |progress| {
-                let _ = app.emit("backtest-progress", &progress);
-                true
-            }),
-        );
-        run.map_err(err)
+        st::run_backtest_source(&service, &cancel, &req, &source, |progress| {
+            host.emit_event("backtest-progress", progress);
+        })
     })
     .await
     .map_err(|e| format!("回测任务异常结束: {e}"))?
@@ -51,15 +58,7 @@ pub(crate) async fn export_report(
     path: Option<String>,
 ) -> Result<String, String> {
     let service = state.backtest();
-    let out = path
-        .filter(|p| !p.trim().is_empty())
-        .map(std::path::PathBuf::from);
-    tauri::async_runtime::spawn_blocking(move || {
-        service
-            .export_report(&req, out)
-            .map(|p| p.display().to_string())
-            .map_err(err)
-    })
-    .await
-    .map_err(|e| format!("导出任务异常：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || st::export_report(service, &req, path))
+        .await
+        .map_err(|e| format!("导出任务异常：{e}"))?
 }

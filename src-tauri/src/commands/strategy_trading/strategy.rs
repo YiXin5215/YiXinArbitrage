@@ -1,8 +1,9 @@
 //! 数据质量检查。
 
 use tauri::State;
+use yixin_desktop::commands::strategy_trading::strategy as shared;
 
-use crate::state::{err, AppState};
+use crate::state::AppState;
 
 #[tauri::command]
 pub(crate) fn check_quality(
@@ -10,5 +11,5 @@ pub(crate) fn check_quality(
     instrument: String,
     period: String,
 ) -> Result<yixin_data::QualityReport, String> {
-    state.data().quality(&instrument, &period).map_err(err)
+    shared::check_quality(state.core(), instrument, period)
 }
