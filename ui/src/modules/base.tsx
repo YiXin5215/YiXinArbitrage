@@ -12,7 +12,7 @@ export const dataModule: ModuleDef = {
   icon: "data",
   group: "数据",
   preload: () => void import("../pages/DataPage"),
-  render: (ctx) => <DataPage instruments={ctx.instruments} />,
+  render: (ctx) => <DataPage instruments={ctx.instruments} defaultInstrument="rb" />,
 };
 
 export const productModule: ModuleDef = {
