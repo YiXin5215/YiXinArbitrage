@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use yixin_arbitrage_app::modules::{Module, StrategyFactoryRegistry};
 use yixin_arbitrage_app::{
-    AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, StrategyRef,
+    AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, Product, StrategyRef,
 };
 use yixin_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
 use yixin_arbitrage_mod_spread::ArbitrageModule;
@@ -368,8 +368,8 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let paths = match cli.root {
-        Some(root) => AppPaths::new(root),
-        None => AppPaths::discover(),
+        Some(root) => AppPaths::new(root).with_product(Product::Arbitrage),
+        None => AppPaths::discover().with_product(Product::Arbitrage),
     };
     paths.ensure_dirs().context("创建工作区目录失败")?;
     tracing::info!(root = %paths.root().display(), "工作区已就绪");
