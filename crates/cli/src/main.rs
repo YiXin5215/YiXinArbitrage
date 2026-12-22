@@ -6,20 +6,16 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
 use yixin_arbitrage_app::modules::{Module, StrategyFactoryRegistry};
-use yixin_arbitrage_app::{
-    AppConfig, AppPaths, BacktestRequest, DataService, OptimizeRequest, Product, StrategyRef,
-};
+use yixin_arbitrage_app::{BacktestRequest, DataService, OptimizeRequest, StrategyRef};
 use yixin_arbitrage_mod_spread::ArbitrageModule;
 use yixin_arbitrage_mod_strategy_trading::{
-    BacktestService, OptimizationService, StrategyService, StrategyTradingModule,
+    BacktestService, OptimizationService, StrategyTradingModule,
 };
 use yixin_arbitrage_spread::{PriceSpace, scan_pairs};
+use yixin_cli::{Ctx, Product, SharedDataCommand, run_data};
 use yixin_core::{InstrumentId, ParamValue};
-use yixin_data::InstrumentSpecs;
 use yixin_engine::{HeatmapSpec, ParamGrid, render_heatmap_html, write_text};
-
 #[derive(Debug, Parser)]
 #[command(
     name = "yixin-arbitrage",
@@ -35,29 +31,11 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
-    /// 生成确定性模拟日线，写入 data/bars。
-    Synth {
-        #[arg(long, default_value = "rb")]
-        instrument: String,
-        #[arg(long, default_value = "1d")]
-        period: String,
-        #[arg(long, default_value_t = 500)]
-        bars: usize,
-        #[arg(long)]
-        start: Option<String>,
-        #[arg(long, default_value_t = 20260101)]
-        seed: u64,
-    },
-    /// 导入 CSV 行情。
-    Import {
-        #[arg(long)]
-        instrument: String,
-        #[arg(long, default_value = "1d")]
-        period: String,
-        #[arg(long)]
-        csv: PathBuf,
-    },
+    /// 数据与辅助类子命令（synth / import / quality / data / strategies / compare / replay）。
+    #[command(flatten)]
+    Shared(SharedDataCommand),
     /// 跑一次回测。
     Backtest {
         #[arg(long)]
@@ -135,13 +113,6 @@ enum Command {
         #[command(flatten)]
         spread: SpreadArgs,
     },
-    /// 检查数据集质量。
-    Quality {
-        #[arg(long)]
-        instrument: Option<String>,
-        #[arg(long, default_value = "1d")]
-        period: String,
-    },
     /// 参数网格优化。
     Optimize {
         #[arg(long)]
@@ -217,30 +188,6 @@ enum Command {
         /// 以 JSON 输出（便于脚本串联）。
         #[arg(long)]
         json: bool,
-    },
-    /// 数据管理（不带子命令时列出数据集）。
-    Data {
-        #[command(subcommand)]
-        action: Option<DataCommand>,
-    },
-    /// 列出策略脚本。
-    Strategies,
-}
-
-#[derive(Debug, Subcommand)]
-enum DataCommand {
-    /// 区间数据审计：1m 质量体检 + tick 覆盖率，可疑数据只标记不删除。
-    Audit {
-        #[arg(long)]
-        from: Option<String>,
-        #[arg(long)]
-        to: Option<String>,
-        /// 清理上次审计标记的可疑区间（默认仅预览，配 `--yes` 才删除）。
-        #[arg(long)]
-        clean: bool,
-        /// 与 --clean 连用：真正执行删除（否则只预览）。
-        #[arg(long)]
-        yes: bool,
     },
 }
 
@@ -359,53 +306,12 @@ fn build_registry() -> Arc<StrategyFactoryRegistry> {
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
-
+    yixin_cli::init_tracing();
     let cli = Cli::parse();
-    let paths = match cli.root {
-        Some(root) => AppPaths::new(root).with_product(Product::Arbitrage),
-        None => AppPaths::discover().with_product(Product::Arbitrage),
-    };
-    paths.ensure_dirs().context("创建工作区目录失败")?;
-    tracing::info!(root = %paths.root().display(), "工作区已就绪");
-
-    let config =
-        AppConfig::load_or_default(paths.config_file("app.toml")).context("读取配置失败")?;
-    let specs = std::sync::Arc::new(
-        InstrumentSpecs::load_or_builtin(paths.config_file("instruments.toml"))
-            .context("读取合约规格失败")?,
-    );
+    let ctx = Ctx::new(cli.root, Product::Arbitrage)?;
 
     match cli.command {
-        Command::Synth {
-            instrument,
-            period,
-            bars,
-            start,
-            seed,
-        } => {
-            let start = match start {
-                Some(s) => Some(parse_date(&s)?),
-                None => None,
-            };
-            let svc = DataService::new(paths.clone(), &config, specs);
-            let info = svc.generate_daily(&instrument, &period, bars, start, seed)?;
-            println!("{}", serde_json::to_string_pretty(&info)?);
-        }
-        Command::Import {
-            instrument,
-            period,
-            csv,
-        } => {
-            let svc = DataService::new(paths.clone(), &config, specs);
-            let info = svc.import_csv(&instrument, &period, &csv)?;
-            println!("{}", serde_json::to_string_pretty(&info)?);
-        }
+        Command::Shared(cmd) => run_data(&ctx, cmd)?,
         Command::Backtest {
             instrument,
             period,
@@ -424,7 +330,7 @@ fn main() -> Result<()> {
             instruments,
             spread,
         } => {
-            let instrument = instrument.unwrap_or_else(|| config.default_instrument.clone());
+            let instrument = instrument.unwrap_or_else(|| ctx.config.default_instrument.clone());
             let (strategy, params) =
                 parse_strategy(&strategy, fast, slow, lots, entry, exit, &spread)?;
             let req = BacktestRequest {
@@ -445,7 +351,8 @@ fn main() -> Result<()> {
                 monte_carlo: None,
             };
             let svc =
-                BacktestService::new(paths.clone(), specs, config).with_registry(build_registry());
+                BacktestService::new(ctx.paths.clone(), ctx.specs.clone(), ctx.config.clone())
+                    .with_registry(build_registry());
             let result = svc.run(&req)?;
             if json {
                 // 统一输出契约：{ schema_version, data }；data 为指标或完整结果。
@@ -494,7 +401,7 @@ fn main() -> Result<()> {
             instruments,
             spread,
         } => {
-            let instrument = instrument.unwrap_or_else(|| config.default_instrument.clone());
+            let instrument = instrument.unwrap_or_else(|| ctx.config.default_instrument.clone());
             let (strategy, params) =
                 parse_strategy(&strategy, fast, slow, lots, entry, exit, &spread)?;
             let req = BacktestRequest {
@@ -515,29 +422,10 @@ fn main() -> Result<()> {
                 monte_carlo: None,
             };
             let svc =
-                BacktestService::new(paths.clone(), specs, config).with_registry(build_registry());
+                BacktestService::new(ctx.paths.clone(), ctx.specs.clone(), ctx.config.clone())
+                    .with_registry(build_registry());
             let path = svc.export_report(&req, out)?;
             println!("报告已写入: {}", path.display());
-        }
-        Command::Quality { instrument, period } => {
-            let instrument = instrument.unwrap_or_else(|| config.default_instrument.clone());
-            let svc = DataService::new(paths.clone(), &config, specs);
-            let report = svc.quality(&instrument, &period)?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
-            if report.ok {
-                println!(
-                    "检查通过：{} 行 / {} 个交易日，{} 个警告",
-                    report.rows,
-                    report.trading_days,
-                    report.warning_count()
-                );
-            } else {
-                println!(
-                    "发现错误：{} 个错误 / {} 个警告",
-                    report.error_count(),
-                    report.warning_count()
-                );
-            }
         }
         Command::Optimize {
             instrument,
@@ -557,7 +445,7 @@ fn main() -> Result<()> {
             out,
             spread,
         } => {
-            let instrument = instrument.unwrap_or_else(|| config.default_instrument.clone());
+            let instrument = instrument.unwrap_or_else(|| ctx.config.default_instrument.clone());
             let mut grid = ParamGrid::new();
             if !grid_specs.is_empty() {
                 for spec in &grid_specs {
@@ -608,7 +496,8 @@ fn main() -> Result<()> {
                 mutation_rate: None,
             };
             let backtest =
-                BacktestService::new(paths.clone(), specs, config).with_registry(build_registry());
+                BacktestService::new(ctx.paths.clone(), ctx.specs.clone(), ctx.config.clone())
+                    .with_registry(build_registry());
             let response = OptimizationService::new(backtest).run(&req)?;
             println!(
                 "组合 {}，耗时 {}ms，成功 {}{}",
@@ -695,7 +584,7 @@ fn main() -> Result<()> {
                 };
                 let html = render_heatmap_html(&response.results, &req.grid, &heat_spec);
                 let path = out.unwrap_or_else(|| {
-                    paths.output_dir().join(format!(
+                    ctx.paths.output_dir().join(format!(
                         "heatmap_{}_{}.html",
                         req.base.strategy.kind(),
                         chrono::Local::now().format("%Y%m%d_%H%M%S")
@@ -728,7 +617,7 @@ fn main() -> Result<()> {
                 .map_err(|e: String| anyhow::anyhow!(e))?;
             let from = from.as_deref().map(parse_date).transpose()?;
             let to = to.as_deref().map(parse_date).transpose()?;
-            let svc = DataService::new(paths.clone(), &config, specs.clone());
+            let svc = DataService::new(ctx.paths.clone(), &ctx.config, ctx.specs.clone());
             let mut series = Vec::with_capacity(instruments.len());
             for inst in &instruments {
                 // 批量扫描时个别品种没有数据不应中断整轮扫描，跳过并提示即可。
@@ -743,7 +632,7 @@ fn main() -> Result<()> {
                     .parse()
                     .map_err(|e| anyhow::anyhow!("合约代码 {inst} 无法解析：{e}"))?;
                 // 扫描按实际价格（元）算统计：同一价位刻度下 z 与最小价差才有可比性。
-                let tick = specs.tick_size(&id);
+                let tick = ctx.specs.tick_size(&id);
                 let points = bars.iter().map(|b| (b.dt, b.close.to_f64(tick))).collect();
                 series.push((inst.clone(), points));
             }
@@ -794,64 +683,6 @@ fn main() -> Result<()> {
                     "提示：{} / {}（β={:.3}）可直接接回测：--strategy spread_ols --leg-a {} --leg-b {} --window {window}",
                     best.a, best.b, best.beta, best.a, best.b
                 );
-            }
-        }
-        Command::Data { action } => {
-            let svc = DataService::new(paths.clone(), &config, specs);
-            match action {
-                None => {
-                    for dataset in svc.datasets()? {
-                        println!("{dataset}");
-                    }
-                }
-                Some(DataCommand::Audit {
-                    from,
-                    to,
-                    clean,
-                    yes,
-                }) => {
-                    if clean {
-                        let report = svc.audit_clean(!yes)?;
-                        println!("{}", serde_json::to_string_pretty(&report)?);
-                        if report.dry_run {
-                            println!(
-                                "预览模式：确认上面 {} 个数据集共 {} 根 K 线后将删除，加 --yes 才会真正执行",
-                                report.datasets, report.bars_removed
-                            );
-                        }
-                    } else {
-                        let report = svc.audit(
-                            from.as_deref().map(parse_date).transpose()?,
-                            to.as_deref().map(parse_date).transpose()?,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&report)?);
-                        println!(
-                            "审计 {} 个数据集（跳过 {}），可疑 {} 个",
-                            report.scanned,
-                            report.skipped,
-                            report.suspects.len()
-                        );
-                        for row in &report.coverage {
-                            println!(
-                                "  {:<16} bar {} 日 / tick {} 日 / 有 bar 无 tick {} 日 / 无 bar 有 tick {} 日 / 两者皆无 {} 日",
-                                row.instrument,
-                                row.bar_days,
-                                row.tick_days,
-                                row.bar_without_tick,
-                                row.tick_without_bar.len(),
-                                row.empty_days.len()
-                            );
-                        }
-                        for message in &report.messages {
-                            println!("{message}");
-                        }
-                    }
-                }
-            }
-        }
-        Command::Strategies => {
-            for info in StrategyService::new(paths.clone()).list()? {
-                println!("{:<24} {:>6} bytes  {}", info.name, info.bytes, info.path);
             }
         }
     }
