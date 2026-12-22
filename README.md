@@ -91,7 +91,7 @@ src-tauri/              套利桌面端 Tauri 2 应用壳 `YiXinArbitrage`（独
 ui/                     React + TypeScript 前端（双入口：index.html 策略端 / arbitrage.html 套利端）
 config/                 app.toml（策略端）/ app.arbitrage.toml（套利端）/ instruments.toml / products.toml / trading_calendar.toml
 strategies/             Rhai 策略脚本（内置 CTA 示例 + arbitrage/）
-docs/                   架构说明、踩坑清单与界面截图
+docs/                   界面截图
 3rdparty/               CTP SDK 放置说明（SDK 受授权限制，不随仓库分发）
 ```
 
@@ -298,11 +298,6 @@ cargo clippy --workspace --all-targets
 npm --prefix ui run build
 npm --prefix ui run test
 ```
-
-## 更多文档
-
-- [架构说明](docs/architecture.md)：分层、模块职责、数据流与线程模型
-- [CTP 与回测陷阱清单](docs/pitfalls.md)：实际踩过的坑与对应的处理方式
 
 ## 贡献
 
