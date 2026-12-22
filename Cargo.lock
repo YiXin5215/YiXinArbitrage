@@ -2091,23 +2091,7 @@ dependencies = [
 name = "yixin-arbitrage-mod-strategy-trading"
 version = "0.1.0"
 dependencies = [
- "chrono",
- "crossbeam-channel",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tracing",
- "ts-rs",
- "yixin-arbitrage-app",
- "yixin-arbitrage-mod-spread",
- "yixin-core",
- "yixin-data",
- "yixin-engine",
- "yixin-gateway-api",
- "yixin-gateway-ctp",
- "yixin-risk",
- "yixin-strategy",
+ "yixin-strategy-trading",
 ]
 
 [[package]]
@@ -2208,6 +2192,27 @@ dependencies = [
  "thiserror",
  "tracing",
  "yixin-core",
+]
+
+[[package]]
+name = "yixin-strategy-trading"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracing",
+ "ts-rs",
+ "yixin-app",
+ "yixin-core",
+ "yixin-data",
+ "yixin-engine",
+ "yixin-gateway-api",
+ "yixin-gateway-ctp",
+ "yixin-risk",
+ "yixin-strategy",
 ]
 
 [[package]]
