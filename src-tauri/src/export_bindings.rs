@@ -163,22 +163,22 @@ mod tests {
 
         // desktop 壳库（16，命令层类型）
         export_all! { cfg;
-            crate::commands::base::AppInfo,
-            crate::commands::base::OptionGreeks,
-            crate::commands::base::ProductView,
-            crate::commands::base::MarketBar,
-            crate::commands::base::MarketView,
-            crate::commands::base::MarketQuote,
-            crate::commands::base::MdTick,
-            crate::commands::base::PriceLevel,
-            crate::commands::base::MdBar,
-            crate::commands::base::MdStatus,
-            crate::commands::base::AccountInfo,
+            yixin_desktop::commands::base::AppInfo,
+            yixin_desktop::commands::base::OptionGreeks,
+            yixin_desktop::commands::base::ProductView,
+            yixin_desktop::commands::base::MarketBar,
+            yixin_desktop::commands::base::MarketView,
+            yixin_desktop::commands::base::MarketQuote,
+            yixin_desktop::commands::base::MdTick,
+            yixin_desktop::commands::base::PriceLevel,
+            yixin_desktop::commands::base::MdBar,
+            yixin_desktop::commands::base::MdStatus,
+            yixin_desktop::commands::base::AccountInfo,
             crate::commands::strategy_trading::TradingSnapshot,
             crate::commands::strategy_trading::TradingPoll,
             crate::commands::strategy_trading::CloseReport,
             crate::commands::strategy_trading::ManualOrder,
-            crate::commands::base::DataChanged,
+            yixin_desktop::DataChanged,
         }
     }
 }

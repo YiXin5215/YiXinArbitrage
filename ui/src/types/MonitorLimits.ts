@@ -2,6 +2,8 @@
 
 /**
  * 实时风控监控阈值（全部可在 `config/app.toml` 的 `[monitor]` 段覆盖）。
+ *
+ * `deny_unknown_fields`：拼错的键必须报错，不能静默沿用默认值。
  */
 export type MonitorLimits = { 
 /**

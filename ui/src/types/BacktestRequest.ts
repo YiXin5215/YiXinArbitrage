@@ -12,7 +12,7 @@ instruments: Array<string>, period: string, strategy: StrategyRef, from: string 
 /**
  * 单根 bar 的最大成交比例（占该 bar 成交量），0/None 表示不限量。
  *
- * 套利双腿流动性差异大，全额成交会系统性地高估价差收益；
+ * 多合约组合下各标的流动性差异大，全额成交会系统性高估收益；
  * 0.1 表示最多吃掉该 bar 十分之一成交量。
  */
 max_fill_participation: number | null, 
@@ -30,8 +30,7 @@ leg_delay_slip_ticks: number | null,
 /**
  * 对锁保证金优惠比例（0~1）：期货多空对冲部分按比例减免，0/缺省为双边足额。
  *
- * 跨期套利在交易所享受大边保证金，回测不计优惠会低估资金效率与收益率。
- * 只影响本地账户口径；实盘 CTP 由交易所结算。
+ * 回测不计优惠会低估资金效率与收益率。只影响本地账户口径；实盘 CTP 由交易所结算。
  */
 margin_discount: number | null, 
 /**

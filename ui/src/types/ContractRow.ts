@@ -3,7 +3,7 @@
 /**
  * 东财合约清单条目。
  */
-export type ContractRow = { 
+export type ContractRow = { exchange: string, code: string, 
 /**
  * 合约标识（`交易所.合约`，如 `SHFE.rb2601`）。
  */
