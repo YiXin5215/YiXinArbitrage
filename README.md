@@ -259,8 +259,7 @@ npm --prefix ui run dev   # 打开 http://localhost:5173/arbitrage.html
 启用方式：
 
 ```powershell
-# 需要 MSVC（或 MinGW）与 CTP API 头文件/库
-cargo build -p yixin-arbitrage-gateway-ctp --features ctp
+# 需要 MSVC（或 MinGW）与 CTP API 头文件/库；CTP 网关来自 YiXinShared 的 yixin-gateway-ctp
 cd src-tauri; cargo build --features ctp
 ```
 
