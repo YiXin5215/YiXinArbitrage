@@ -137,6 +137,10 @@ mod tests {
             yixin_arbitrage_app::StrategyInfo,
             yixin_arbitrage_app::AppConfig,
             yixin_arbitrage_app::AccountConfig,
+            yixin_arbitrage_app::NodeConfig,
+            yixin_arbitrage_app::MultiAccountConfig,
+            yixin_arbitrage_app::GlobalRiskConfig,
+            yixin_arbitrage_app::RiskOverride,
             yixin_arbitrage_app::NotifyConfig,
         }
 
