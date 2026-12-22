@@ -13,21 +13,17 @@ pub(crate) mod strategy_trading;
 pub(crate) use base::*;
 pub(crate) use strategy_trading::*;
 
-/// 本产品相对共享核心追加的常驻命令。
-const EXTRA_COMMAND_NAMES: &[&str] = &["run_backtest_source"];
-
 /// 汇总本构建启用的命令名，供启动日志与 debug 自检使用。
 pub(crate) fn manifest() -> Vec<&'static str> {
     let mut names = BASE_COMMAND_NAMES.to_vec();
     names.extend_from_slice(COMMON_COMMAND_NAMES);
-    names.extend_from_slice(EXTRA_COMMAND_NAMES);
     names.extend_from_slice(arbitrage::names());
     names
 }
 
-/// 两端共用命令：基础模块 + 实时交易/回测/数据质检。
+/// 共用命令：基础模块 + 实时交易/回测/数据质检。
 fn shared_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    yixin_desktop::shared_handler!(run_backtest_source)
+    yixin_desktop::shared_handler!()
 }
 
 /// 应用壳注册的命令处理器：先按命令名分发到套利命令，再落到共用命令。

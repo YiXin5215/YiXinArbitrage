@@ -1,44 +1,10 @@
 import { lazy } from "react";
 import type { ModuleDef } from "./types";
 
-// 基础页：交易台、账户风控、数据、品种、设置。
-const DeskPage = lazy(() => import("../pages/DeskPage"));
-const TradingPage = lazy(() => import("../pages/TradingPage"));
+// 基础页：数据、品种、设置。
 const DataPage = lazy(() => import("../pages/DataPage"));
 const ProductPage = lazy(() => import("../pages/ProductPage"));
 const SettingsPage = lazy(() => import("../pages/SettingsPage"));
-
-export const deskModule: ModuleDef = {
-  key: "desk",
-  label: "交易",
-  icon: "layers",
-  group: "交易",
-  preload: () => void import("../pages/DeskPage"),
-  render: (ctx) => (
-    <DeskPage
-      source={ctx.source}
-      onPickSource={ctx.onPickSource}
-      feed={ctx.feed}
-      instruments={ctx.instruments}
-      strategies={ctx.strategies}
-    />
-  ),
-};
-
-export const tradingModule: ModuleDef = {
-  key: "trading",
-  label: "账户风控",
-  icon: "trading",
-  group: "交易",
-  preload: () => void import("../pages/TradingPage"),
-  render: (ctx) => (
-    <TradingPage
-      source={ctx.source}
-      onPickSource={ctx.onPickSource}
-      instruments={ctx.instruments}
-    />
-  ),
-};
 
 export const dataModule: ModuleDef = {
   key: "data",
@@ -64,5 +30,5 @@ export const settingsModule: ModuleDef = {
   icon: "settings",
   group: "系统",
   preload: () => void import("../pages/SettingsPage"),
-  render: (ctx) => <SettingsPage product={ctx.product} />,
+  render: () => <SettingsPage />,
 };

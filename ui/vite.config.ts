@@ -31,9 +31,8 @@ export default defineConfig({
     cssCodeSplit: true,
     chunkSizeWarningLimit: 800,
     rollupOptions: {
-      // 双入口：index.html 为策略交易，arbitrage.html 为套利交易；两者共用同一份代码。
+      // 单入口：arbitrage.html。
       input: {
-        main: resolve(here, "index.html"),
         arbitrage: resolve(here, "arbitrage.html"),
       },
       output: {

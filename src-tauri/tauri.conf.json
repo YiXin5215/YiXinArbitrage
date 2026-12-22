@@ -6,7 +6,7 @@
   "mainBinaryName": "yixin-arbitrage-desktop",
   "build": {
     "beforeDevCommand": "npm --prefix ui run dev",
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://localhost:5173/arbitrage.html",
     "beforeBuildCommand": "npm --prefix ui run build",
     "frontendDist": "../ui/dist"
   },

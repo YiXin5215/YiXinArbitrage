@@ -1,28 +1,19 @@
 import type { ReactNode } from "react";
 import type { MarketFeed } from "../hooks/useMarketFeed";
 import type { IconName } from "../icons";
-import type { InstrumentSpec, StrategyInfo } from "../types";
+import type { InstrumentSpec } from "../types";
 
 /** 页面渲染上下文：由 App 统一持有并注入各模块。 */
 export interface ModuleRenderCtx {
-  /** 当前产品形态：策略交易 / 套利交易。 */
-  product: ProductKind;
   /** 当前行情源账户；未选择（仅本地数据）时为 undefined。 */
   source?: string;
   feed: MarketFeed;
   instruments: InstrumentSpec[];
-  strategies: StrategyInfo[];
   /** 请求重新选择行情源（打开账户选择弹层）。 */
   onPickSource: () => void;
 }
 
 export type ModuleGroup = "交易" | "研究" | "数据" | "系统";
-
-/**
- * 产品形态：同一份前端代码产出两个独立应用。
- * 与后端 `Product` 的 id 对齐（策略交易 `strategy` / 套利交易 `arbitrage`）。
- */
-export type ProductKind = "strategy" | "arbitrage";
 
 /** 一个功能页模块：声明导航信息、懒加载入口与页面渲染方式。 */
 export interface ModuleDef {

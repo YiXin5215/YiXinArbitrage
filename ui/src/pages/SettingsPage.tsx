@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { CompliancePanel } from "../components/CompliancePanel";
 import { errorText } from "../format";
-import type { ProductKind } from "../modules/types";
 import type { AppConfig, AppInfo, RuntimeMetrics, SystemHealth } from "../types";
 import { Card, Empty, ErrorBanner, Field, Stat, confirmAction, toast } from "../ui";
 import { applyZoom, loadZoom, ZOOM_STEPS, type ZoomLevel } from "../uiZoom";
 
-export default function SettingsPage({ product = "strategy" }: { product?: ProductKind }) {
+export default function SettingsPage() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -467,7 +466,7 @@ export default function SettingsPage({ product = "strategy" }: { product?: Produ
               <tbody>
                 <tr>
                   <th>系统名称</th>
-                  <td className="mono">{product === "arbitrage" ? "YiXinArbitrage" : "YiXinTrader"}</td>
+                  <td className="mono">YiXinArbitrage</td>
                   <th>版本号</th>
                   <td className="mono">{info.version}</td>
                 </tr>

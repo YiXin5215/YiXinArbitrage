@@ -1,7 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import type { ProductKind } from "./modules/types";
 import "./styles.css";
 import { applyStoredZoom } from "./uiZoom";
 
@@ -38,12 +37,11 @@ watchResolution();
 window.addEventListener("resize", applyDpiScale);
 applyStoredZoom();
 
-// 产品形态由入口 HTML 的 data-product 决定：index.html 为策略交易，arbitrage.html 为套利交易。
+// 套利交易唯一入口：arbitrage.html。
 const root = document.getElementById("root") as HTMLElement;
-const product: ProductKind = root.dataset.product === "arbitrage" ? "arbitrage" : "strategy";
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <App product={product} />
+    <App />
   </React.StrictMode>,
 );

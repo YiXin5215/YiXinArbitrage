@@ -5,11 +5,11 @@ import { Icon } from "./icons";
 import { InstrumentNamesProvider } from "./instrumentNames";
 import { applyStoredTheme, useTheme } from "./theme";
 import { useMarketFeed } from "./hooks/useMarketFeed";
-import type { AppInfo, InstrumentSpec, StrategyInfo } from "./types";
+import type { AppInfo, InstrumentSpec } from "./types";
 import { ConfirmHost, ErrorBanner, Kbd, PageLoading, Toaster, confirmAction, toast } from "./ui";
 import { AccountManager } from "./components/AccountManager";
 import { currentModule, groupModules, resolveModules } from "./modules/registry";
-import type { AppModule, ProductKind } from "./modules/types";
+import type { AppModule } from "./modules/types";
 
 applyStoredTheme();
 
@@ -22,11 +22,10 @@ interface FocusRequest {
   nonce: number;
 }
 
-export default function App({ product = "strategy" }: { product?: ProductKind }) {
-  const [tab, setTab] = useState(product === "arbitrage" ? "spread" : "desk");
+export default function App() {
+  const [tab, setTab] = useState("spread");
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [instruments, setInstruments] = useState<InstrumentSpec[]>([]);
-  const [strategies, setStrategies] = useState<StrategyInfo[]>([]);
   /** 后端已装配的模块名；null 表示尚未取到。 */
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
   const [error, setError] = useState("");
@@ -53,33 +52,27 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
     focus,
   });
 
-  // 页面清单由后端装配结果与产品形态共同决定：装/卸模块只需改壳层，前端自动跟随。
-  const modules = useMemo(
-    () => resolveModules(enabledModules ?? [], product),
-    [enabledModules, product],
-  );
+  // 页面清单由后端装配结果决定：装/卸模块只需改壳层，前端自动跟随。
+  const modules = useMemo(() => resolveModules(enabledModules ?? []), [enabledModules]);
   const navGroups = useMemo(() => groupModules(modules), [modules]);
 
   useEffect(() => {
     void (async () => {
       try {
-        const [appInfo, specs, scripts, enabled] = await Promise.all([
+        const [appInfo, specs, enabled] = await Promise.all([
           api.appInfo(),
           api.listInstruments(),
-          // 策略源码命令只在策略端编译；套利端直接给空清单。
-          product === "strategy" ? api.listStrategies() : Promise.resolve([] as StrategyInfo[]),
           api.listModules().catch(() => [] as string[]),
         ]);
         setInfo(appInfo);
         // 期权合约数量大，交易页按需加载；这里只保留期货/品种规格。
         setInstruments(specs);
-        setStrategies(scripts);
         setEnabledModules(enabled);
       } catch (e) {
         setError(errorText(e));
       }
     })();
-  }, [product]);
+  }, []);
 
   // 模块被卸载后，当前页可能已不存在：回到第一个可用页面。
   useEffect(() => {
@@ -185,44 +178,27 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
       .catch(() => undefined);
   }, [source]);
 
-  const goToInstrument = useCallback(
-    (code: string) => {
-      setFocus({ code, nonce: Date.now() });
-      // 策略端有交易台；套利端没有交易台，跳到套利工作台查看行情。
-      setTab(product === "arbitrage" ? "spread" : "desk");
-      setNavOpen(false);
-    },
-    [product],
-  );
+  const goToInstrument = useCallback((code: string) => {
+    setFocus({ code, nonce: Date.now() });
+    // 套利工作台是唯一查看行情的页面。
+    setTab("spread");
+    setNavOpen(false);
+  }, []);
 
   const picking = !sourcePicked;
   const current = currentModule(modules, tab);
   const sourceLabel = source === LOCAL ? "仅本地数据" : source || "默认环境";
   const timeText = clock.toLocaleTimeString("zh-CN", { hour12: false });
-  // 两个产品共用一套界面：策略端为 YiXinTrader（CTA），套利端为 YiXinArbitrage。
-  const brandTitle = product === "arbitrage" ? "YiXinArbitrage" : "YiXinTrader";
-  const brandSub = product === "arbitrage" ? "ARBITRAGE TERMINAL" : "CTA TERMINAL";
-  const crumbRoot = product === "arbitrage" ? "YiXinArbitrage" : "YiXinTrader";
-  // 快捷键帮助：套利端没有交易台，过滤掉交易台专用按键。
-  const shortcuts: [string, string][] =
-    product === "arbitrage"
-      ? [
-          ["Ctrl / ⌘ + K", "搜索合约与页面"],
-          ["Alt + 1…0", "切换功能页"],
-          ["滚轮 / 拖拽", "图表缩放 / 平移"],
-          ["?", "打开/关闭本帮助"],
-        ]
-      : [
-          ["Ctrl / ⌘ + K", "搜索合约与页面"],
-          ["Alt + 1…0", "切换功能页"],
-          ["B", "交易台：买开"],
-          ["S", "交易台：卖开"],
-          ["M / L", "交易台：市价 / 限价"],
-          ["Enter", "交易台：提交委托"],
-          ["滚轮 / 拖拽", "K 线缩放 / 平移"],
-          ["双击图表", "复位 K 线视图"],
-          ["?", "打开/关闭本帮助"],
-        ];
+  const brandTitle = "YiXinArbitrage";
+  const brandSub = "ARBITRAGE TERMINAL";
+  const crumbRoot = "YiXinArbitrage";
+  // 快捷键帮助：套利端没有交易台，只列通用按键。
+  const shortcuts: [string, string][] = [
+    ["Ctrl / ⌘ + K", "搜索合约与页面"],
+    ["Alt + 1…0", "切换功能页"],
+    ["滚轮 / 拖拽", "图表缩放 / 平移"],
+    ["?", "打开/关闭本帮助"],
+  ];
 
   const switchTab = (key: string) => {
     setTab(key);
@@ -341,17 +317,15 @@ export default function App({ product = "strategy" }: { product?: ProductKind })
           </div>
         </header>
 
-        {/* 仅交易台铺满视口、面板内部滚动；其余页面（含套利页）整页滚动 */}
-        <div className={`page-scroll ${tab === "desk" ? "page-scroll-desk" : ""}`}>
+        {/* 套利页整页滚动 */}
+        <div className="page-scroll">
           {error && <ErrorBanner message={error} onClose={() => setError("")} />}
           <Suspense fallback={<PageLoading />}>
             <div className="page" key={tab}>
               {current.render({
-                product,
                 source: source === LOCAL ? undefined : source,
                 feed,
                 instruments,
-                strategies,
                 onPickSource: () => setSourcePicked(false),
               })}
             </div>
