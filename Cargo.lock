@@ -2015,8 +2015,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "yixin-app"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2108,8 +2108,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-core"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "serde",
@@ -2119,8 +2119,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-data"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "arrow",
  "chrono",
@@ -2136,8 +2136,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-engine"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "rayon",
@@ -2153,8 +2153,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-gateway-api"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "yixin-core",
  "yixin-gateway-ctp",
@@ -2162,8 +2162,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-gateway-ctp"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "cc",
  "chrono",
@@ -2179,8 +2179,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-risk"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "serde",
@@ -2191,8 +2191,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-strategy"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "rhai",
@@ -2204,8 +2204,8 @@ dependencies = [
 
 [[package]]
 name = "yixin-strategy-trading"
-version = "0.29.0"
-source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.29.0#61e79577683113094485bb02841366a10ed9b729"
+version = "0.30.0"
+source = "git+https://github.com/YiXin5215/YiXinShared.git?tag=v0.30.0#ab5a4124505440390614b59741f76c0db8a81e96"
 dependencies = [
  "chrono",
  "crossbeam-channel",
