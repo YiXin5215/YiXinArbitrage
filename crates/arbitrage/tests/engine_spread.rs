@@ -99,8 +99,8 @@ fn spread_ols_strategy_scales_leg_lots() {
         ..spec()
     };
     let specs = Arc::new(crate::SimpleSpecs::new(vec![spec(), hc]));
-    let strategy = yixin_arbitrage_spread::SpreadOlsStrategy::new(
-        yixin_arbitrage_spread::SpreadOlsParams {
+    let strategy =
+        yixin_arbitrage_spread::SpreadOlsStrategy::new(yixin_arbitrage_spread::SpreadOlsParams {
             leg_a: "rb".into(),
             leg_b: "hc".into(),
             window: 12, // 12 = 3 个完整 4 周期噪声块，OLS 估计出的 beta 恰为 2.0
@@ -109,9 +109,8 @@ fn spread_ols_strategy_scales_leg_lots() {
             lots: 1,
             max_lots: 10,
             ..Default::default()
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let engine = BacktestEngine::new(config(0), specs, Box::new(strategy));
 
     // A = 2B + e：B 在 3000/3010 交替，残差 e 以 4 根为周期取 0/10/0/-10，
@@ -273,13 +272,7 @@ fn spread_fixed_strategy_trades_on_absolute_thresholds() {
 }
 
 /// 用固定价差阈值跑一遍风控出口：绝对阈值可手算，不必迁就滚动统计的预热。
-fn fixed_run(
-    entry: f64,
-    exit: f64,
-    stop: f64,
-    max_hold: usize,
-    spreads: &[i64],
-) -> BacktestResult {
+fn fixed_run(entry: f64, exit: f64, stop: f64, max_hold: usize, spreads: &[i64]) -> BacktestResult {
     let hc = InstrumentSpec {
         id: "SHFE.hc".parse().unwrap(),
         name: "热卷".into(),
