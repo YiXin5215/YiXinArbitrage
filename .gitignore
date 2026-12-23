@@ -49,7 +49,10 @@ src-tauri/gen
 yixintrader-oss-plan/
 
 # 开发记录 / 设计思路类文档：只留本地，不纳入版本库（docs 下仅图片入库）
-/docs/*.md
+/docs/**/*.md
+/*roadmap*.md
+/*plan*.md
+/*方案*.md
 
 # 系统与本地杂项
 .DS_Store
